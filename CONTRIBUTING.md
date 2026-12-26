@@ -25,7 +25,7 @@ export HWYL_HOME=$(mktemp -d)
 
 A change in `page/` shows when you reload the page. A change in `lib/` or `connectors/` needs `hwyl close` and `hwyl open`.
 
-`npm link && hwyl setup` makes this folder your everyday Hwyl. It changes the settings of your Claude Code, Codex and Pi. `hwyl setup --remove` takes that back.
+`npm link && hwyl setup` makes this folder your everyday Hwyl. It changes the settings of the agents you have. `hwyl setup --remove` takes that back.
 
 ## Check your change
 

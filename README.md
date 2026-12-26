@@ -6,7 +6,7 @@
 
 **One chat for you and all your coding agents.** See it at work on [hwyl.dev](https://hwyl.dev).
 
-Hwyl is a local app that brings Claude Code, Codex and Pi into one chat about your project. You write a task once. The agents work on it together, ask each other questions and review each other's changes. You follow all of it in one window.
+Hwyl is a local app that brings your coding agents into one chat about your project. It works with Claude Code, Codex, Pi, GitHub Copilot, DeepSeek Harness, Antigravity and Grok Build. You write a task once. The agents work on it together, ask each other questions and review each other's changes. You follow all of it in one window.
 
 <img src="https://raw.githubusercontent.com/arasovic/hwyl/main/docs/demo.gif" width="830" alt="One message goes to Claude, Codex and Pi. Claude fixes the bug, Codex finds a problem in the fix, Pi tests it, and Claude asks for an OK before it pushes the branch.">
 
@@ -16,7 +16,7 @@ Hwyl is a local app that brings Claude Code, Codex and Pi into one chat about yo
 - **Your approval for risky commands.** The agents ask you before they push, merge, publish, deploy or delete.
 - **A model for each agent.** Use a large model where it counts and a small one for the rest.
 - **Several chats in one project.** Each chat has its own agents and history. Agents know about the other chats in the folder and agree on who changes what.
-- **Open sessions can join.** Bring in the Claude Code, Codex or Pi session that already knows your problem.
+- **Open sessions can join.** Bring in the session that already knows your problem, from Claude Code, Codex, Pi, Antigravity or Grok Build.
 - **Side chats.** Ask a copy of an agent a quick question while the real one keeps working.
 - **Your own setup.** Hwyl uses the agents, accounts and settings you already have. Its data stays in `~/.hwyl` on your computer.
 
@@ -30,7 +30,7 @@ hwyl open
 
 `hwyl setup` connects the agents you have installed, and `hwyl open` opens the app in your browser. Add a project, choose the agents and write what you want done.
 
-You need Node 22.18 or newer and at least one of Claude Code, Codex or Pi. Hwyl is developed on macOS, and its tests also pass on Linux. Windows is untested.
+You need Node 22.18 or newer and at least one agent that Hwyl can start, which is any of them but Grok Build. [The guide](docs/guide.md#what-works-with-each-agent) says what works with each. Hwyl is developed on macOS, and its tests also pass on Linux. Antigravity and Grok Build work on macOS only. Windows is untested.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/arasovic/hwyl/main/docs/chat-light.png">
@@ -57,4 +57,4 @@ Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING
 
 [MIT](LICENSE). The fonts of the page, Instrument Sans and JetBrains Mono, are under the SIL Open Font License, which is next to them in `page/fonts`.
 
-Hwyl is an independent project. It is not affiliated with Anthropic, OpenAI or the makers of Pi.
+Hwyl is an independent project. It is not affiliated with the makers of the agents it works with.

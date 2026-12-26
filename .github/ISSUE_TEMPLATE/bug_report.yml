@@ -19,6 +19,10 @@ body:
         - Claude Code
         - Codex
         - Pi
+        - GitHub Copilot
+        - DeepSeek Harness
+        - Antigravity
+        - Grok Build
         - Somewhere else
     validations:
       required: true

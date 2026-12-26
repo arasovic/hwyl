@@ -320,12 +320,19 @@ function doing({ activity, waitingFor, pending }) {
   return activity ?? (pending.from === USER ? 'Thinking' : 'Answering ' + nameOf(pending.from))
 }
 
+// What the user can do about an open session that stays silent: its questions stand in its own app.
+const UNANSWERED = {
+  codex: ' If that chat is closed, open it in Codex.',
+  antigravity: ' It may wait for you in Antigravity.',
+  grok: ' It may wait for you in Grok Build.',
+}
+
 function statusOf(member) {
   const ask = state.asks.find(ask => ask.member === member.id)
   if (ask) return { text: 'Waiting for you', since: ask.at, className: 'asking' }
   if (member.pending) {
     const isSlow = !member.isHosted && Date.now() - member.pending.at > SLOW_MS
-    return { text: isSlow ? `No answer yet.${member.tool === 'codex' ? ' If that chat is closed, open it in Codex.' : ''}` : doing(member), since: member.pending.at, className: isSlow ? 'slow' : 'working' }
+    return { text: isSlow ? `No answer yet.${UNANSWERED[member.tool] ?? ''}` : doing(member), since: member.pending.at, className: isSlow ? 'slow' : 'working' }
   }
   return member.isAsking ? { text: 'Waiting for you', className: 'asking' } : { text: 'Ready', className: '' }
 }

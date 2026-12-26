@@ -1,6 +1,6 @@
 # Add a tool
 
-Hwyl comes with Claude Code, Codex and Pi. This page is for developers who want to connect another agent. There are two ways, and a tool can have both.
+Hwyl comes with Claude Code, Codex, Pi, GitHub Copilot, DeepSeek Harness, Antigravity and Grok Build. This page is for developers who want to connect another agent. There are two ways, and a tool can have both.
 
 ## Hwyl starts it
 

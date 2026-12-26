@@ -7,7 +7,7 @@ npm install -g hwyl
 hwyl setup
 ```
 
-`hwyl setup` connects Hwyl to those of Claude Code, Codex and Pi that you have. It adds a plugin to Claude Code, a skill to Codex and an extension to Pi, and prints what it did. After that you can bring in sessions that are already open, and say "ask Codex" in one of them. Without it, you can still start chats on the page.
+`hwyl setup` connects Hwyl to the agents that you have, and prints what it did. It adds a plugin to Claude Code, an extension to Pi, and a skill to Codex, Copilot, DeepSeek, Antigravity and Grok Build. Grok Build also gets a hook in `~/.cursor/hooks.json`, see [What an agent may do](#what-an-agent-may-do). After that you can bring in sessions that are already open, and say "ask Codex" in one of them. Without it, you can still start chats on the page.
 
 Run `hwyl setup` again when you add one of these tools, or when you install Hwyl for another Node version.
 
@@ -19,6 +19,20 @@ npm uninstall -g hwyl
 ```
 
 Your chats stay in `~/.hwyl` until you remove that folder.
+
+## What works with each agent
+
+| Agent | Hwyl starts it | An open session joins | Side chat |
+| --- | --- | --- | --- |
+| Claude Code | yes | yes | yes |
+| Codex | yes | yes | yes |
+| Pi | yes | yes | yes |
+| GitHub Copilot | yes | no | yes |
+| DeepSeek Harness | yes | no | yes |
+| Antigravity, on macOS | yes | yes | yes |
+| Grok Build, on macOS | no | yes | no |
+
+For Copilot, DeepSeek Harness and Antigravity the desktop app is enough, because Hwyl uses the engine that comes with it. The sessions that Hwyl starts do not show in the apps of Copilot and Antigravity.
 
 ## Start a chat
 
@@ -48,7 +62,7 @@ Press the bell to get a notification when a chat waits for you, when everyone in
 
 ## Choose models
 
-Next to each agent stands the model it will use and how much it thinks. Without a choice from you these are the agent's own settings. Press Change to pick others, and Hwyl keeps them for your next chats. In a running chat, press the name of the agent under "In this chat". The change counts from the next message on, and the agent keeps the conversation. A message to everyone uses the limits of every agent, so a small model or a low level is often enough there.
+Next to each agent stands the model it will use and how much it thinks. Without a choice from you these are the agent's own settings. Copilot has none when it is set to "Auto" and your GitHub account comes with no models, so choose one for it. Press Change to pick others, and Hwyl keeps them for your next chats. In a running chat, press the name of the agent under "In this chat". The change counts from the next message on, and the agent keeps the conversation. A message to everyone uses the limits of every agent, so a small model or a low level is often enough there.
 
 ## Give standing instructions
 
@@ -56,7 +70,9 @@ Press Instructions to say how your agents work together, such as "Claude writes 
 
 ## Bring in an open session
 
-To bring in an open session, type `/hwyl` in Claude Code or Pi. It joins the last used chat of its folder, and `/hwyl off` takes it out. For a Codex chat, press Add on the page and pick it.
+To bring in an open session, type `/hwyl` in Claude Code or Pi. It joins the last used chat of its folder, and `/hwyl off` takes it out. For a chat in Codex, Antigravity or Grok Build, press Add on the page and pick it.
+
+The apps of Antigravity and Grok Build must stay open for this, and the chat needs a project folder. Grok Build does not give Hwyl the title of every chat, so go by the time and the folder there. When you stop one of these chats in its app, or its limit is used up, no answer comes and Hwyl goes on waiting.
 
 ## What an agent may do
 
@@ -69,7 +85,9 @@ The first rule knows the common commands. It is a seatbelt, and a script gets pa
 
 In a side chat an agent only reads. It cannot edit files, and of all commands it can only run plain ones that read, such as `rg`, `cat` or `git log`. This holds even when your own settings allow more.
 
-In a session you opened yourself, the rules of that session count. Work that another agent asked for cannot push, merge, publish, deploy or delete there. Claude Code and Pi stop such a command. Codex gets the written instruction only.
+In a session you opened yourself, the rules of that session count. Work that another agent asked for cannot push, merge, publish, deploy or delete there. Claude Code and Pi stop such a command. Codex and Antigravity get the written instruction only.
+
+Grok Build may run a push without a question, so Hwyl sends nothing to its chats before `hwyl setup` has added a hook. In a chat that is in Hwyl, the hook makes the app ask you there before a risky command. It also turns MCP tools off in that chat, because the app cannot ask about them. Your other chats go on as before.
 
 A message from another agent is marked as one and never counts as your approval. An agent can send 6 messages for one task, then it has to ask you.
 
@@ -84,4 +102,4 @@ Hwyl keeps a folder for each chat in `~/.hwyl/transcripts/`:
 
 A transcript holds whatever the agent read, secrets included. Only your user can open it.
 
-When you archive a chat, Hwyl keeps it for 30 days. After that it deletes the chat, its messages and its transcripts the next time it runs. A chat that you do not archive stays. To delete a transcript earlier, remove its folder yourself. Claude Code, Codex and Pi also keep transcripts of their own, and Hwyl does not touch those.
+When you archive a chat, Hwyl keeps it for 30 days. After that it deletes the chat, its messages and its transcripts the next time it runs. A chat that you do not archive stays. To delete a transcript earlier, remove its folder yourself. The agents also keep transcripts of their own, and Hwyl does not touch those. Those of the Antigravity sessions that Hwyl starts are in `~/.hwyl/antigravity`.
