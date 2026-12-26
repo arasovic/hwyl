@@ -1,6 +1,6 @@
 {
   "name": "hwyl-card",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Draws the Hwyl messages in this session as cards. Claude Code does not let the hwyl plugin draw its own prompts, so this is a plugin of its own",
   "author": { "name": "Mehmet Aras", "url": "https://github.com/arasovic" },
   "repository": "https://github.com/arasovic/hwyl",
