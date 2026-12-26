@@ -22,6 +22,7 @@
   --copilot: light-dark(#7b3fd1, #c39bff);
   --deepseek: light-dark(#b82c74, #ff85bd);
   --antigravity: light-dark(#5b7300, #b9d45a);
+  --grok: light-dark(#0a7488, #5ccfe6);
   --c: var(--dim);
 }
 * { box-sizing: border-box }

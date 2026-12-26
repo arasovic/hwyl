@@ -35,9 +35,10 @@ function fail(code, text) {
 }
 
 // Each tool names its own session in the environment of the commands it runs. A tool that does not can set HWYL_ME.
+// Grok's name comes before Claude Code's: its app hands on the environment it was started from, Claude Code's included.
 function findSelf() {
   const env = process.env
-  const [tool, session] = env.HWYL_ME?.split(':') ?? Object.entries({ pi: env.PI_SESSION_ID, codex: env.CODEX_THREAD_ID, claude: env.CLAUDE_CODE_SESSION_ID, copilot: env.COPILOT_AGENT_SESSION_ID, deepseek: env.DSH_SESSION_ID, antigravity: env.ANTIGRAVITY_CONVERSATION_ID }).find(([, id]) => id) ?? []
+  const [tool, session] = env.HWYL_ME?.split(':') ?? Object.entries({ pi: env.PI_SESSION_ID, codex: env.CODEX_THREAD_ID, grok: env.CURSOR_CONVERSATION_ID, claude: env.CLAUDE_CODE_SESSION_ID, copilot: env.COPILOT_AGENT_SESSION_ID, deepseek: env.DSH_SESSION_ID, antigravity: env.ANTIGRAVITY_CONVERSATION_ID }).find(([, id]) => id) ?? []
   return { tool, session, id: `${tool}-${session}` }
 }
 

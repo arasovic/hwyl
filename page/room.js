@@ -669,7 +669,8 @@ const isAsideOpen = () => !!here && !isAway && (!!state.aside || opened === here
 function drawAside() {
   const isOpen = isAsideOpen()
   at('aside').hidden = !isOpen
-  at('open-aside').hidden = !here || isOpen
+  // Without a tool that Hwyl can start there is nobody to answer on the side.
+  at('open-aside').hidden = !here || isOpen || !helpers().length
   arrange()
   if (!isOpen) return
   const { who, isBusy, activity, messages = [] } = state.aside ?? {}
@@ -702,6 +703,7 @@ function drawAside() {
 
 // With a quote, the agent who wrote that is asked.
 function openAside(quote) {
+  if (!helpers().length) return
   opened = here
   isAway = false
   const { from = '' } = quote ?? {}
