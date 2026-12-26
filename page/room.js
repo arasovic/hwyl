@@ -28,7 +28,7 @@ const asideArea = addArea({ scroll: at('aside-scroll'), list: at('aside-messages
 let here = firstChat
 // The project of the next new chat.
 let folder = localStorage.getItem('folder') ?? ''
-let state = { projects: [], chats: [], members: [], asks: [], tools: [], count: 0 }
+let state = { projects: [], chats: [], members: [], asks: [], tools: [], names: {}, count: 0 }
 const messages = new Map()
 // What is on the page: a row for each message, and a fold for each talk between agents, by the id of its first message.
 const drawn = new Map()
@@ -60,7 +60,7 @@ async function api(method, path, value) {
 }
 
 const toolOf = id => id.split('-')[0]
-const capital = text => text[0].toUpperCase() + text.slice(1)
+const titleOf = tool => state.names[tool] ?? tool[0].toUpperCase() + tool.slice(1)
 const listed = names => new Intl.ListFormat('en').format(names)
 
 // What a tool offers in a folder, and what it uses when nobody chooses. Asked when it is first shown.
@@ -102,7 +102,7 @@ const place = chat => (chat && chat !== here && chatOf(chat) ? ` in “${chatOf(
 function nameOf(id) {
   if (id === USER) return 'you'
   const member = memberOf(id)
-  return member ? nameFrom(member.label, member.handle, member.tool) + place(member.chat) : capital(toolOf(id))
+  return member ? nameFrom(member.label, member.handle, member.tool) + place(member.chat) : titleOf(toolOf(id))
 }
 
 const words = text => drawInline(inline(text))
@@ -182,7 +182,7 @@ function drawRow(message) {
     return make('li', { className: `message me${isHeadline ? ' headline' : ''}` }, make('header', {}, `You to ${target}, `, time(message.at)), ...drawLong(text))
   }
   const tool = toolOf(from)
-  const own = nameFrom(message.name ?? capital(tool), message.handle ?? tool, tool)
+  const own = nameFrom(message.name ?? titleOf(tool), message.handle ?? tool, tool)
   const name = own + place(message.chat)
   if (PASS.test(text)) return make('li', { className: 'quiet', textContent: `${name} has nothing to add` })
   if (status === 'undelivered') return make('li', { className: 'quiet', textContent: `This did not reach ${name}. ${text}` })
@@ -358,9 +358,9 @@ function drawWorking() {
 // A tool to start an agent of, with what it will run with.
 function agentRow(tool, onclick, isPressed) {
   const row = button('', onclick, { className: 'pick' })
-  row.append(mark(tool), make('b', { textContent: capital(tool) }))
+  row.append(mark(tool), make('b', { textContent: titleOf(tool) }))
   if (isPressed !== undefined) row.setAttribute('aria-pressed', isPressed)
-  const change = button('', () => openAgent({ tool }), { className: 'setting', title: 'Choose the model of ' + capital(tool) })
+  const change = button('', () => openAgent({ tool }), { className: 'setting', title: 'Choose the model of ' + titleOf(tool) })
   change.append(describe(setting(tool, folderHere(), choices[tool])), make('u', { textContent: 'Change' }))
   return make('li', {}, row, change)
 }
@@ -376,7 +376,7 @@ function drawStart() {
 }
 
 // Who a message goes to: the names in the text, or those chosen above the box, or the one who was here first.
-const people = () => (here ? teamHere() : state.tools.filter(tool => team.has(tool)).map(tool => ({ id: tool, tool, handle: tool, label: capital(tool) })))
+const people = () => (here ? teamHere() : state.tools.filter(tool => team.has(tool)).map(tool => ({ id: tool, tool, handle: tool, label: titleOf(tool) })))
 function receivers() {
   const all = people()
   const text = unquoted(written(chatArea))
@@ -891,7 +891,7 @@ function drawAgent() {
     element.setAttribute('aria-pressed', info.id === model)
     return make('li', {}, element)
   }
-  at('agent-name').textContent = (id ? nameOf(id) : capital(tool)) + (isAside ? ' in the side chat' : '')
+  at('agent-name').textContent = (id ? nameOf(id) : titleOf(tool)) + (isAside ? ' in the side chat' : '')
   at('model-search').hidden = offer.models.length < 9
   const { scrollTop } = at('models')
   at('models').replaceChildren(...[...Map.groupBy(found, ({ group }) => group)].flatMap(([group, infos]) => [...(group ? [make('li', { className: 'group', textContent: group })] : []), ...infos.map(row)]))
@@ -943,7 +943,7 @@ function drawOthers() {
   at('others').replaceChildren(
     ...rows.map(({ id, tool, session, title, cwd, at: used }) => {
       const row = button('', () => bring({ id, tool, session }))
-      row.append(make('span', { textContent: title || 'untitled' }), make('small', { textContent: [capital(tool), used && ago(used), cwd].filter(Boolean).join(' · ') }))
+      row.append(make('span', { textContent: title || 'untitled' }), make('small', { textContent: [titleOf(tool), used && ago(used), cwd].filter(Boolean).join(' · ') }))
       return make('li', {}, row)
     }),
   )

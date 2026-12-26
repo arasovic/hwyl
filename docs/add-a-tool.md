@@ -4,7 +4,7 @@ Hwyl comes with Claude Code, Codex and Pi. This page is for developers who want 
 
 ## Hwyl starts it
 
-Write `connectors/<tool>/run.mjs` and name the tool in `lib/tools.mjs`. The file exports `isInstalled()`, `models()` and `run()`.
+Write `connectors/<tool>/run.mjs` and name the tool in `lib/tools.mjs`. The file exports `isInstalled()`, `models()` and `run()`. Hwyl shows the id with a capital letter. For a name that needs more, give the entry a `name`.
 
 ```js
 models({ cwd })

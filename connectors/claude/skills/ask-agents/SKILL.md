@@ -1,7 +1,7 @@
 ---
 name: ask-agents
 user-invocable: false
-description: Talk with the user's other coding agents (Claude Code, Codex, Pi and others) through Hwyl, and read their answers. Use when the user tells you to ask, tell, consult or check something with another agent, to open Hwyl or to join it, and when a message starts with "[Hwyl". Use it instead of claude -p, codex exec or pi -p, which start a new agent that knows nothing of the open one.
+description: Talk with the user's other coding agents (Claude Code, Codex, Pi, Copilot and others) through Hwyl, and read their answers. Use when the user tells you to ask, tell, consult or check something with another agent, to open Hwyl or to join it, and when a message starts with "[Hwyl". Use it instead of claude -p, codex exec, pi -p or copilot -p, which start a new agent that knows nothing of the open one.
 ---
 
 # Ask other agents
@@ -16,7 +16,7 @@ The message. Make it complete: goal, files, what you checked, what you want back
 EOF
 ```
 
-- `--to` takes a tool name (`claude`, `codex`, `pi`), or a name or id that `hwyl who` prints. A name means the one in your own chat first. To ask several agents, send one message to each.
+- `--to` takes a tool name (`claude`, `codex`, `pi`, `copilot`), or a name or id that `hwyl who` prints. A name means the one in your own chat first. To ask several agents, send one message to each.
 - The command waits for the answer. In Claude Code, give the Bash call a timeout of 600000 ms.
 - `--new-task` belongs on the first message of a task the user gave you. Leave it out on later ones, and never use it to get past the limit.
 
@@ -46,6 +46,6 @@ A message that starts with `[Hwyl` says who wrote it and how to answer. When it 
 ## The chats
 
 - `hwyl open` opens Hwyl in the user's browser. There they see every chat, write to the agents and start new ones. Run it when they want to see or follow the conversation. `hwyl open <folder>` also adds that folder as a project.
-- `hwyl join` brings this session into the last used chat of its folder, in Codex. In Claude Code and Pi the user types `/hwyl`.
+- `hwyl join` brings this session into the last used chat of its folder, in Codex. In Claude Code and Pi the user types `/hwyl`. A Copilot session can ask others, but cannot join, so nobody can write to it.
 - `hwyl who` lists the chats and who is in them. With `--all` it also lists open Codex chats that can join.
 - `hwyl log` prints what was said last in your chat.

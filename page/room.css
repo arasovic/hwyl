@@ -19,6 +19,7 @@
   --claude: light-dark(#cb4a20, #ff8a65);
   --codex: light-dark(#2a5be0, #7aa5ff);
   --pi: light-dark(#0b8359, #4fdba6);
+  --copilot: light-dark(#7b3fd1, #c39bff);
   --c: var(--dim);
 }
 * { box-sizing: border-box }
