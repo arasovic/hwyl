@@ -21,6 +21,7 @@
   --pi: light-dark(#0b8359, #4fdba6);
   --copilot: light-dark(#7b3fd1, #c39bff);
   --deepseek: light-dark(#b82c74, #ff85bd);
+  --antigravity: light-dark(#5b7300, #b9d45a);
   --c: var(--dim);
 }
 * { box-sizing: border-box }

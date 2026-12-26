@@ -15,8 +15,8 @@ const inHome = (...parts) => join(home, ...parts)
 const claudeConfig = join(root, 'claude')
 const project = join(root, 'shop')
 mkdirSync(project)
-// Only node is on the PATH, so that the real agents of this computer are not found. The Copilot and DeepSeek apps keep
-// their CLIs elsewhere, so those are named below.
+// Only node is on the PATH, so that the real agents of this computer are not found. The Copilot, DeepSeek and Antigravity
+// apps keep their CLIs elsewhere, so those are named below.
 mkdirSync(join(root, 'bin'))
 symlinkSync(process.execPath, join(root, 'bin', 'node'))
 const queued = join(root, 'queued.jsonl')
@@ -81,7 +81,7 @@ const as = (tool, session) => ({ HWYL_ME: `${tool}:${session}` })
 
 function start(args, input = '', env = {}) {
   const { CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, PI_SESSION_ID, HWYL_ME, ...clean } = process.env
-  const child = spawn(process.execPath, [CLI, ...args], { cwd: root, env: { ...clean, PATH: join(root, 'bin') + ':/usr/bin:/bin', HWYL_HOME: home, CLAUDE_CONFIG_DIR: claudeConfig, CODEX_APP_RUNTIME_CLI_PATH: codex, COPILOT_CLI_PATH: join(root, 'no-copilot'), DSH_CLI_PATH: join(root, 'no-dsh'), ...env } })
+  const child = spawn(process.execPath, [CLI, ...args], { cwd: root, env: { ...clean, PATH: join(root, 'bin') + ':/usr/bin:/bin', HWYL_HOME: home, CLAUDE_CONFIG_DIR: claudeConfig, CODEX_APP_RUNTIME_CLI_PATH: codex, COPILOT_CLI_PATH: join(root, 'no-copilot'), DSH_CLI_PATH: join(root, 'no-dsh'), ANTIGRAVITY_CLI_PATH: join(root, 'no-antigravity'), ...env } })
   child.stdin.on('error', () => {})
   child.stdin.end(input)
   return child
