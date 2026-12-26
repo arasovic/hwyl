@@ -20,7 +20,7 @@ function user(name, installed) {
   mkdirSync(bin, { recursive: true })
   symlinkSync(process.execPath, join(bin, 'node'))
   for (const tool of installed) writeFileSync(join(bin, tool), `#!/bin/sh\necho "$*" >> "${told}"\n[ "$3" = list ] && echo '[{"name":"hwyl"}]'\nexit 0\n`, { mode: 0o755 })
-  const env = { HOME: home, PATH: bin + ':/usr/bin:/bin', CODEX_APP_RUNTIME_CLI_PATH: join(bin, 'codex') }
+  const env = { HOME: home, PATH: bin + ':/usr/bin:/bin', CODEX_APP_RUNTIME_CLI_PATH: join(bin, 'codex'), DSH_CLI_PATH: join(bin, 'dsh') }
   return {
     at: (...parts) => join(home, ...parts),
     told: () => (existsSync(told) ? readFileSync(told, 'utf8').trim().split('\n') : []),
@@ -34,6 +34,7 @@ function user(name, installed) {
 const SKILL = ['.codex', 'skills', 'ask-agents']
 const EXTENSION = ['.pi', 'agent', 'extensions', 'hwyl']
 const COPILOT_SKILL = ['.copilot', 'skills', 'ask-agents']
+const DEEPSEEK_SKILL = ['.dsh', 'skills', 'ask-agents']
 
 test('the package has all that git has of the parts it needs, and works from where npm puts it', () => {
   const npm = (...args) => execFileSync('npm', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
@@ -45,13 +46,14 @@ test('the package has all that git has of the parts it needs, and works from whe
   const prefix = join(root, 'npm')
   npm('install', '--global', '--offline', '--no-audit', '--no-fund', '--prefix', prefix, join(root, filename))
   const cli = join(prefix, 'bin', 'hwyl')
-  const ann = user('ann', ['claude', 'codex', 'pi', 'copilot'])
+  const ann = user('ann', ['claude', 'codex', 'pi', 'copilot', 'dsh'])
   assert.equal(ann.hwyl(cli, '--version').stdout, version + '\n')
   assert.equal(ann.hwyl(cli, 'setup').status, 0)
   const folder = join(prefix, 'lib', 'node_modules', 'hwyl')
   assert.deepEqual(ann.told(), [`plugin marketplace add ${folder}/`, 'plugin install hwyl@hwyl'])
   assert.ok(existsSync(ann.at(...SKILL, 'SKILL.md')))
   assert.ok(existsSync(ann.at(...COPILOT_SKILL, 'SKILL.md')))
+  assert.ok(existsSync(ann.at(...DEEPSEEK_SKILL, 'SKILL.md')))
   assert.ok(existsSync(ann.at(...EXTENSION, 'index.ts')))
   assert.equal(readlinkSync(ann.at(...EXTENSION)), join(folder, 'connectors', 'pi'))
 })
@@ -62,7 +64,7 @@ test('the plugins carry the version of the package', () => {
 
 test('setup connects the tools that are there, moves links of an older Hwyl, and leaves the rest alone', () => {
   const cli = join(repo, 'bin', 'hwyl')
-  const bob = user('bob', ['codex', 'pi', 'copilot'])
+  const bob = user('bob', ['codex', 'pi', 'copilot', 'dsh'])
   mkdirSync(bob.at('.codex', 'skills'), { recursive: true })
   symlinkSync('/gone/hwyl/connectors/claude/skills/ask-agents', bob.at(...SKILL))
   mkdirSync(bob.at(...EXTENSION), { recursive: true })
@@ -78,7 +80,7 @@ test('setup connects the tools that are there, moves links of an older Hwyl, and
   assert.equal(bob.hwyl(cli, 'setup').status, 0)
   assert.equal(bob.hwyl(cli, 'setup').status, 0)
   assert.equal(bob.hwyl(cli, 'setup', '--remove').status, 0)
-  for (const place of [SKILL, EXTENSION, COPILOT_SKILL]) assert.equal(lstatSync(bob.at(...place), { throwIfNoEntry: false }), undefined)
+  for (const place of [SKILL, EXTENSION, COPILOT_SKILL, DEEPSEEK_SKILL]) assert.equal(lstatSync(bob.at(...place), { throwIfNoEntry: false }), undefined)
   assert.ok(existsSync(join(repo, 'connectors', 'pi', 'index.ts')))
 })
 

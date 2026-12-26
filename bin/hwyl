@@ -8,7 +8,7 @@ import { tools } from '../lib/tools.mjs'
 
 const EXIT = { reply: 0, error: 1, timeout: 2, absent: 3, limit: 4, question: 5, noAnswer: 6, choose: 7 }
 const POLL_MS = 300
-const USAGE = `hwyl setup [--remove]          Connect Hwyl to Claude Code, Codex, Pi and Copilot, or take it out
+const USAGE = `hwyl setup [--remove]          Connect Hwyl to Claude Code, Codex, Pi, Copilot and DeepSeek, or take it out
 hwyl open [folder]             Open Hwyl in the browser, with a folder as a project
 hwyl close                     Stop Hwyl and the sessions it runs
 
@@ -37,7 +37,7 @@ function fail(code, text) {
 // Each tool names its own session in the environment of the commands it runs. A tool that does not can set HWYL_ME.
 function findSelf() {
   const env = process.env
-  const [tool, session] = env.HWYL_ME?.split(':') ?? Object.entries({ pi: env.PI_SESSION_ID, codex: env.CODEX_THREAD_ID, claude: env.CLAUDE_CODE_SESSION_ID, copilot: env.COPILOT_AGENT_SESSION_ID }).find(([, id]) => id) ?? []
+  const [tool, session] = env.HWYL_ME?.split(':') ?? Object.entries({ pi: env.PI_SESSION_ID, codex: env.CODEX_THREAD_ID, claude: env.CLAUDE_CODE_SESSION_ID, copilot: env.COPILOT_AGENT_SESSION_ID, deepseek: env.DSH_SESSION_ID }).find(([, id]) => id) ?? []
   return { tool, session, id: `${tool}-${session}` }
 }
 
@@ -164,8 +164,9 @@ async function who(all) {
   }
 }
 
-// A session that Hwyl cannot write to joins and leaves from inside, where its tool has a command for that. Copilot has none.
-const fromInside = (tool, command) => fail(EXIT.error, tool === 'copilot' ? 'a Copilot session cannot join. The user can add a Copilot agent on the page' : `ask the user to type ${command} in this session`)
+// A session that Hwyl cannot write to joins and leaves from inside, where its tool has a command for that. These have none.
+const NO_JOIN = new Set(['copilot', 'deepseek'])
+const fromInside = (tool, command) => fail(EXIT.error, NO_JOIN.has(tool) ? `a ${room.label(tool)} session cannot join. The user can add a ${room.label(tool)} agent on the page` : `ask the user to type ${command} in this session`)
 
 async function joinRoom() {
   const me = whoAmI()
