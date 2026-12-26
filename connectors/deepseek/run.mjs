@@ -4,12 +4,12 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { connect } from '../../lib/acp.mjs'
+
 const GATE = fileURLToPath(new URL('./gate.mjs', import.meta.url))
 const LIMIT_MS = 30_000
 // DeepSeek Harness gives itself five seconds to shut down.
 const CLOSE_MS = 7000
-const DRAIN_MS = 500
-const STDERR_CHARS = 2000
 const ACTIVITY_CHARS = 40
 const TRACED = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update'])
 const NO_GATE = 'DeepSeek Harness did not load the part of Hwyl that asks you before a push. Update it.'
@@ -74,40 +74,18 @@ function start({ cwd, env, session, config, onAsk, onUpdate }) {
   const setup = SETUPS.map(profile => join(home(), 'profiles', profile, 'cordis.patch.yml')).find(existsSync)
   const args = ['--profile', 'acp', ...(setup ? ['--patch', setup] : []), '--patch', overlay]
   const child = spawn(command, args, { cwd, env: { ...ownEnv(), ...env }, stdio: ['pipe', 'pipe', 'pipe', 'ipc'] })
-  const requests = new Map()
-  let lastId = 0
-  let stderr = ''
-  let buffer = ''
-  let gone
   let ready
   const started = new Promise((resolve, reject) => (ready = { resolve, reject }))
   // Who waits for it gets the error. A process that ends before anybody does must not crash Hwyl.
   started.catch(() => {})
 
-  const write = message => child.stdin.writable && child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n')
   const tell = message => child.connected && child.send(message, () => {})
-
-  function receive(line) {
-    let message
-    try {
-      message = JSON.parse(line)
-    } catch {
-      return
-    }
-    if (message?.method) {
-      if (message.method === 'session/update') return onUpdate?.(message.params)
-      // Every question comes through the plugin. One that comes here all the same gets a no.
-      if (message.id === undefined) return
-      if (message.method === 'session/request_permission') return write({ id: message.id, result: { outcome: { outcome: 'selected', optionId: 'reject-once' } } })
-      return write({ id: message.id, error: { code: -32601, message: 'Hwyl does not support ' + message.method } })
-    }
-    const request = requests.get(message?.id)
-    if (!request) return
-    requests.delete(message.id)
-    // ACP puts its own words in front of the reason.
-    if (message.error) request.reject(new Error(message.error.message.replace(/^(Internal error|Invalid params): (turn failed: )?/, '')))
-    else request.resolve(message.result)
-  }
+  const acp = connect(child, {
+    name: 'DeepSeek Harness',
+    // Every question comes through the plugin. One that comes here all the same gets a no.
+    onRequest: method => (method === 'session/request_permission' ? { outcome: { outcome: 'selected', optionId: 'reject-once' } } : undefined),
+    onNotification: (method, params) => method === 'session/update' && onUpdate?.(params),
+  })
 
   async function answer({ id, question }) {
     let yes = false
@@ -122,43 +100,22 @@ function start({ cwd, env, session, config, onAsk, onUpdate }) {
     else if (message.type === 'failed') ready.reject(new Error(message.error))
     else if (message.type === 'ask') answer(message)
   })
-  child.stdout.setEncoding('utf8').on('data', chunk => {
-    const lines = (buffer + chunk).split('\n')
-    buffer = lines.pop()
-    lines.forEach(receive)
-  })
-  child.stderr.setEncoding('utf8').on('data', chunk => (stderr = (stderr + chunk).slice(-STDERR_CHARS)))
-  child.stdin.on('error', () => {})
 
-  const exited = new Promise(resolve => {
-    const end = reason => {
-      if (gone) return
-      gone = reason || 'DeepSeek Harness stopped: ' + (stderr.trim().slice(-500) || 'no error output')
-      for (const request of requests.values()) request.reject(new Error(gone))
-      requests.clear()
-      ready.reject(new Error(gone))
-      rmSync(folder, { recursive: true, force: true })
-      child.stdout.destroy()
-      child.stderr.destroy()
-      resolve()
-    }
-    child.on('error', error => end('could not start DeepSeek Harness: ' + error.message))
-    child.on('close', () => end())
-    // A command left running can hold the pipes open after DeepSeek Harness is gone.
-    child.on('exit', () => setTimeout(end, DRAIN_MS).unref())
+  const exited = acp.exited.then(reason => {
+    ready.reject(new Error(reason))
+    rmSync(folder, { recursive: true, force: true })
   })
 
   return {
     exited,
     tell,
-    gone: () => gone,
-    end: () => child.stdin.end(),
+    gone: acp.gone,
+    end: acp.end,
     kill: () => child.kill('SIGKILL'),
-    notify: (method, params) => write({ method, params }),
-    request: (method, params) => new Promise((resolve, reject) => {
-      if (gone) return reject(new Error(gone))
-      requests.set(++lastId, { resolve, reject })
-      write({ id: lastId, method, params })
+    notify: acp.notify,
+    // ACP puts its own words in front of the reason.
+    request: (method, params) => acp.request(method, params).catch(error => {
+      throw new Error(error.message.replace(/^(Internal error|Invalid params): (turn failed: )?/, ''))
     }),
     // What the plugin says once all of DeepSeek Harness is up.
     async ready() {

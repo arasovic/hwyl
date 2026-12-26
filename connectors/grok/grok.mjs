@@ -30,8 +30,9 @@ const executable = path => {
   }
 }
 
-export async function isInstalled() {
-  const chosen = process.env.GROK_CLI_PATH
+// GROK_CLI_PATH is the CLI, which run.mjs starts. This names the program of the app.
+export async function isAppInstalled() {
+  const chosen = process.env.GROK_BUILD_PATH
   if (chosen) return executable(chosen)
   return ['/Applications', join(homedir(), 'Applications')].some(folder => executable(join(folder, 'Grok Build.app', 'Contents', 'Resources', 'app', 'bin', 'grok-build')))
 }
@@ -98,7 +99,8 @@ export async function push(session, text) {
     throw new Error('Grok did not take the message: ' + why)
   }
   const said = error => refuse(error.message)
-  if (!(await isInstalled()) || !isOpen()) refuse('the app is not open')
+  if (!(await isAppInstalled())) refuse('the Grok Build app is not on this computer')
+  if (!isOpen()) refuse('the app is not open')
   if (!isGated()) refuse('Grok would not ask you before a push. Run: hwyl setup')
   const [chat] = await list({ sessionId: session }).catch(said)
   if (!chat) refuse('it no longer has this chat')
@@ -116,7 +118,7 @@ const oneLine = text => String(text ?? '').replace(/[\s\p{Cc}]+/gu, ' ').trim().
 
 // The user's recent chats, newest first, while the app is open to take a message.
 export async function sessions() {
-  if (!(await isInstalled()) || !isOpen()) return []
+  if (!(await isAppInstalled()) || !isOpen()) return []
   const chats = await list({ limit: 50 }).catch(() => [])
   return chats.map(({ sessionId, title, workspace, updatedAt }) => ({ session: sessionId, title: oneLine(title) || 'untitled', cwd: workspace.workspacePaths[0], at: Date.parse(updatedAt) }))
 }

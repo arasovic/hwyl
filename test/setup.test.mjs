@@ -20,7 +20,7 @@ function user(name, installed) {
   mkdirSync(bin, { recursive: true })
   symlinkSync(process.execPath, join(bin, 'node'))
   for (const tool of installed) writeFileSync(join(bin, tool), `#!/bin/sh\necho "$*" >> "${told}"\n[ "$3" = list ] && echo '[{"name":"hwyl"}]'\nexit 0\n`, { mode: 0o755 })
-  const env = { HOME: home, PATH: bin + ':/usr/bin:/bin', CODEX_APP_RUNTIME_CLI_PATH: join(bin, 'codex'), DSH_CLI_PATH: join(bin, 'dsh'), ANTIGRAVITY_CLI_PATH: join(bin, 'antigravity'), GROK_CLI_PATH: join(bin, 'grok') }
+  const env = { HOME: home, PATH: bin + ':/usr/bin:/bin', CODEX_APP_RUNTIME_CLI_PATH: join(bin, 'codex'), DSH_CLI_PATH: join(bin, 'dsh'), ANTIGRAVITY_CLI_PATH: join(bin, 'antigravity'), GROK_BUILD_PATH: join(bin, 'grok') }
   return {
     at: (...parts) => join(home, ...parts),
     told: () => (existsSync(told) ? readFileSync(told, 'utf8').trim().split('\n') : []),

@@ -307,7 +307,8 @@ test('interrupt ends the turn with its background commands, and the session stay
     runner.interrupt()
     assert.deepEqual(await turn, { status: 'aborted', text: 'Stopped.' })
     await pause()
-    assert.deepEqual(logged(), prompt === 'jobs' ? [{ kill: 'new' }] : [])
+    // The title goes another way than the messages and may come late.
+    assert.deepEqual(logged().filter(({ title }) => !title), prompt === 'jobs' ? [{ kill: 'new' }] : [])
   }
   assert.equal((await runner.send('hello')).status, 'answer')
   await runner.close()

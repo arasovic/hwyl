@@ -12,8 +12,8 @@ const root = mkdtempSync('/tmp/hwyl-grok-')
 process.env.HOME = join(root, 'home')
 process.env.HWYL_HOME = join(root, 'hwyl')
 process.env.GROK_HOME = join(root, 'grok')
-process.env.GROK_CLI_PATH = join(root, 'grok-build')
-writeFileSync(process.env.GROK_CLI_PATH, '#!/bin/sh\n', { mode: 0o755 })
+process.env.GROK_BUILD_PATH = join(root, 'grok-build')
+writeFileSync(process.env.GROK_BUILD_PATH, '#!/bin/sh\n', { mode: 0o755 })
 
 const { gate, push, sessions } = await import('../connectors/grok/grok.mjs')
 const GATE = fileURLToPath(new URL('../connectors/grok/gate.mjs', import.meta.url))
@@ -90,6 +90,18 @@ test('the chats that can join are the ones the user has, while the app is open',
   const found = await sessions()
   assert.deepEqual(found[0], { session: 'one', title: 'Fix the cart', cwd: '/work/shop', at: Date.parse('2026-01-02T03:04:05Z') })
   assert.deepEqual(found.map(({ session }) => session), ['one'])
+})
+
+test('without the app there are no chats to join, and a message is refused', async () => {
+  openApp()
+  const program = process.env.GROK_BUILD_PATH
+  process.env.GROK_BUILD_PATH = join(root, 'no-app')
+  try {
+    assert.deepEqual(await sessions(), [])
+    await assert.rejects(push('one', 'hello'), /the Grok Build app is not on this computer/)
+  } finally {
+    process.env.GROK_BUILD_PATH = program
+  }
 })
 
 test('a message goes in only when Grok would ask the user, and the chat keeps its model', async () => {
