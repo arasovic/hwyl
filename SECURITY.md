@@ -1,0 +1,21 @@
+# Security Policy
+
+## Reporting a vulnerability
+
+Please do not open a public issue for security problems.
+
+Report them privately through GitHub. Go to the [Security tab](https://github.com/arasovic/hwyl/security) and select **Report a vulnerability**.
+
+## What counts
+
+- A web page or another user of the computer can read a chat, write in one, or answer a question that waits for you.
+- A message from an agent counts as your approval.
+- Hwyl writes a chat, a transcript or its key to a place that others can read.
+
+On Linux, the browser gets the address of the page as an argument, which other users of the computer can see. It holds a code that works once and for one minute, so someone who watches for it could be faster than your browser. Then the page tells you that its address has no valid key. On a computer that you share with people you do not trust, run `hwyl close`, delete `~/.hwyl/page.json` and open Hwyl again.
+
+Agents run with your user's rights. The list of commands they ask about is a seatbelt, and the README says so. A command that is missing from the list is a normal bug, and an open issue is the right place for it.
+
+## Supported versions
+
+Only the latest version receives fixes.

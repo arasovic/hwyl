@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+// Stands in for "codex app-server". The prompt of a turn picks what it does.
+const FAKE = String.raw`#!/usr/bin/env node
+const say = message => process.stdout.write(JSON.stringify(message) + '\n')
+let buffer = ''
+let opened
+let waiting
+const note = (method, params) => say({ method, params: { threadId: 't1', ...params } })
+const done = (status = 'completed') => note('turn/completed', { turn: { id: 'u1', status, error: null } })
+const message = (text, phase) => note('item/completed', { item: { type: 'agentMessage', text, phase } })
+function handle({ id, method, params, result, error }) {
+  if (!method) return waiting(result ?? error)
+  if (method === 'hooks/list') {
+    const command = JSON.parse(/command=("(?:[^"\\]|\\.)*")/.exec(process.argv[4])[1])
+    return say({ id, result: { data: [{ hooks: process.env.NO_HOOKS ? [] : [{ key: 'ours', source: 'sessionFlags', command, currentHash: 'h1' }] }] } })
+  }
+  if (method === 'config/read') return say({ id, result: { config: { developer_instructions: 'mine', mcp_servers: { probe: { tools: { x: {} } } } } } })
+  if (method === 'thread/resume' && params.threadId !== 't1') return say({ id, error: { message: 'no such thread' } })
+  if (['thread/start', 'thread/resume', 'thread/fork'].includes(method)) {
+    opened = { method, params }
+    return say({ id, result: { thread: { id: 't1' } } })
+  }
+  if (method === 'turn/interrupt') {
+    say({ id, result: {} })
+    return done('interrupted')
+  }
+  if (method !== 'turn/start') return id && say({ id, result: {} })
+  const prompt = params.input[0].text
+  say({ id, result: { turn: { id: 'u1' } } })
+  note('turn/started', { turn: { id: 'u1' } })
+  process.stdout.write('not json\n')
+  if (prompt === 'die') {
+    process.stderr.write('boom\n', () => process.exit(1))
+    return
+  }
+  if (prompt === 'hang') return
+  if (prompt === 'opened') {
+    message(JSON.stringify({ ...opened, env: [process.env.HWYL_ME, process.env.CLAUDECODE ?? null] }), null)
+    return done()
+  }
+  if (prompt.startsWith('ask ')) {
+    waiting = reply => {
+      message(JSON.stringify(reply), null)
+      done()
+    }
+    const [, asked, body] = prompt.match(/^ask (\S+) (.*)$/s)
+    return say({ id: 'q', method: asked, params: JSON.parse(body) })
+  }
+  note('item/started', { item: { type: 'commandExecution', command: "/bin/zsh -lc 'pnpm test'", commandActions: [] } })
+  message('looking\u2028around', 'commentary')
+  message('final\u2028answer', 'final_answer')
+  message('afterthought', 'commentary')
+  done()
+}
+process.stdin.setEncoding('utf8').on('data', chunk => {
+  const lines = (buffer + chunk).split('\n')
+  buffer = lines.pop()
+  lines.forEach(line => handle(JSON.parse(line)))
+})
+`
+
+const fake = join(mkdtempSync(join(tmpdir(), 'hwyl-codex-')), 'codex')
+writeFileSync(fake, FAKE)
+chmodSync(fake, 0o755)
+after(() => rmSync(dirname(fake), { recursive: true }))
+process.env.CODEX_APP_RUNTIME_CLI_PATH = fake
+process.env.CLAUDECODE = '1'
+const { isInstalled, run } = await import('../connectors/codex/run.mjs')
+
+const open = async ({ yes = false, ...options } = {}) => {
+  const seen = { sessions: [], questions: [], activity: [] }
+  const runner = await run({
+    cwd: tmpdir(),
+    env: { HWYL_ME: 'codex' },
+    instructions: 'extra',
+    ask: async question => (seen.questions.push(question), yes),
+    onSession: id => seen.sessions.push(id),
+    onActivity: text => seen.activity.push(text),
+    ...options,
+  })
+  return { ...runner, seen }
+}
+
+const request = (method, params) => 'ask ' + method + ' ' + JSON.stringify(params)
+const command = text => request('item/commandExecution/requestApproval', { command: text })
+
+test('a normal turn answers with the final message', async () => {
+  assert.ok(isInstalled())
+  const runner = await open()
+  assert.deepEqual(runner.seen.sessions, [])
+  assert.deepEqual(await runner.send('hello'), { status: 'answer', text: 'final\u2028answer' })
+  assert.deepEqual(runner.seen.sessions, ['t1'])
+  assert.ok(runner.seen.activity.includes('Running pnpm test'))
+  await runner.close()
+})
+
+test('a new session and a resumed one get the same policy', async () => {
+  for (const session of [undefined, 't1']) {
+    const runner = await open({ session })
+    assert.equal(runner.seen.sessions.length, session ? 1 : 0)
+    const { method, params, env } = JSON.parse((await runner.send('opened')).text)
+    assert.equal(method, session ? 'thread/resume' : 'thread/start')
+    assert.equal(params.approvalPolicy, 'untrusted')
+    assert.equal(params.developerInstructions, 'mine\n\nextra')
+    assert.equal(params.config['shell_environment_policy.set.HWYL_ME'], 'codex')
+    assert.equal(params.config['mcp_servers.probe.tools.x.approval_mode'], 'prompt')
+    assert.deepEqual(params.config['hooks.state'], { ours: { trusted_hash: 'h1' } })
+    assert.deepEqual(env, ['codex', null])
+    await runner.close()
+  }
+  await assert.rejects(open({ session: 'gone' }), /no such thread/)
+  await assert.rejects(open({ env: { NO_HOOKS: '1' } }), /could not ask you before a push/)
+})
+
+test('the hook marks risky commands, and the mark stays out of the question', async () => {
+  const hook = command => spawnSync(process.execPath, [fileURLToPath(new URL('../connectors/codex/hook.mjs', import.meta.url)), 'run'], { input: JSON.stringify({ tool_input: { command, workdir: '/x' } }), encoding: 'utf8' }).stdout
+  assert.equal(hook('git status'), '')
+  const { updatedInput } = JSON.parse(hook('git push origin main')).hookSpecificOutput
+  assert.deepEqual(updatedInput, { command: 'HWYL_ASKS=1\ngit push origin main', workdir: '/x' })
+  const runner = await open()
+  await runner.send(command(`/bin/zsh -lc '${updatedInput.command}'`))
+  assert.equal(runner.seen.questions[0].command, 'git push origin main')
+  await runner.close()
+})
+
+test('only risky commands are asked, answered yes and no', async () => {
+  for (const yes of [true, false]) {
+    const runner = await open({ yes })
+    const decision = yes ? /"accept"/ : /"decline"/
+    assert.match((await runner.send(command("/bin/zsh -lc 'ls && git push'"))).text, decision)
+    assert.match((await runner.send(command("/bin/zsh -lc 'git checkout .'"))).text, decision)
+    assert.deepEqual(runner.seen.questions.map(question => question.command), ['ls && git push', 'git checkout .'])
+    assert.match((await runner.send(command("/bin/zsh -lc 'pnpm test'"))).text, /"accept"/)
+    assert.equal(runner.seen.questions.length, 2)
+    await runner.close()
+  }
+})
+
+test('tool calls are asked and other requests are answered', async () => {
+  const runner = await open({ yes: true })
+  const approval = { serverName: 'probe', message: 'Allow?', _meta: { codex_approval_kind: 'mcp_tool_call' } }
+  assert.match((await runner.send(request('mcpServer/elicitation/request', approval))).text, /"accept"/)
+  assert.equal(runner.seen.questions[0].tool, 'probe')
+  assert.match((await runner.send(request('item/tool/requestUserInput', { questions: [{ id: 'a' }] }))).text, /final message/)
+  assert.match((await runner.send(request('unknown/request', {}))).text, /does not support/)
+  await runner.close()
+})
+
+test('interrupt aborts the turn, also while a question waits, and the session stays', async () => {
+  let asked
+  const waiting = new Promise(resolve => { asked = resolve })
+  const runner = await open({ ask: () => (asked(), new Promise(() => {})) })
+  const early = runner.send('hang')
+  runner.interrupt()
+  assert.equal((await early).status, 'aborted')
+  const pending = runner.send(command('git push'))
+  await waiting
+  runner.interrupt()
+  assert.equal((await pending).status, 'aborted')
+  assert.equal((await runner.send('hello')).status, 'answer')
+  await runner.close()
+})
+
+test('a process that dies ends the turn with an error', async () => {
+  const runner = await open()
+  assert.deepEqual(await runner.send('die'), { status: 'error', text: 'Codex stopped: boom' })
+  await runner.exited
+  assert.equal((await runner.send('hello')).status, 'error')
+  await runner.close()
+})
+
+test('a side chat is a copy that is kept nowhere, and it only reads', async () => {
+  for (const session of [undefined, 't1']) {
+    const runner = await open({ session, isAside: true, ask: () => assert.fail('it must not ask'), instructions: 'extra' })
+    const { method, params } = JSON.parse((await runner.send('opened')).text)
+    assert.deepEqual([method, params.threadId, params.ephemeral, params.sandbox, params.developerInstructions], [session ? 'thread/fork' : 'thread/start', session, true, 'read-only', 'mine\n\nextra'])
+    for (const [text, decision] of [["/bin/zsh -lc 'git log | head'", 'accept'], ["/bin/zsh -lc 'pnpm test'", 'decline'], ["/bin/zsh -lc 'ls; rm x'", 'decline']]) assert.match((await runner.send(command(text))).text, new RegExp(decision))
+    assert.match((await runner.send(request('item/fileChange/requestApproval', {}))).text, /"decline"/)
+    assert.match((await runner.send(request('item/commandExecution/requestApproval', { networkApprovalContext: { host: 'x.dev' } }))).text, /"decline"/)
+    await runner.close()
+  }
+  const hook = command => spawnSync(process.execPath, [fileURLToPath(new URL('../connectors/codex/hook.mjs', import.meta.url)), 'aside'], { input: JSON.stringify({ tool_input: { command } }), encoding: 'utf8' }).stdout
+  assert.equal(hook('git status'), '')
+  assert.equal(JSON.parse(hook('git commit -m x')).hookSpecificOutput.permissionDecision, 'deny')
+})

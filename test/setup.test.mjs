@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const repo = fileURLToPath(new URL('..', import.meta.url))
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'hwyl-package-')))
+after(() => rmSync(root, { recursive: true, force: true }))
+const read = path => JSON.parse(readFileSync(path, 'utf8'))
+const { version } = read(join(repo, 'package.json'))
+
+// A user with their tools on the PATH. The claude of this user writes down what it is told.
+function user(name, installed) {
+  const home = join(root, name)
+  const bin = join(home, 'bin')
+  const told = join(home, 'told')
+  mkdirSync(bin, { recursive: true })
+  symlinkSync(process.execPath, join(bin, 'node'))
+  for (const tool of installed) writeFileSync(join(bin, tool), `#!/bin/sh\necho "$*" >> "${told}"\n[ "$3" = list ] && echo '[{"name":"hwyl"}]'\nexit 0\n`, { mode: 0o755 })
+  const env = { HOME: home, PATH: bin + ':/usr/bin:/bin', CODEX_APP_RUNTIME_CLI_PATH: join(bin, 'codex') }
+  return {
+    at: (...parts) => join(home, ...parts),
+    told: () => (existsSync(told) ? readFileSync(told, 'utf8').trim().split('\n') : []),
+    hwyl(cli, ...args) {
+      const { status, stdout, stderr } = spawnSync(cli, args, { env, encoding: 'utf8' })
+      return { status, stdout, stderr }
+    },
+  }
+}
+
+const SKILL = ['.codex', 'skills', 'ask-agents']
+const EXTENSION = ['.pi', 'agent', 'extensions', 'hwyl']
+
+test('the package has all that git has of the parts it needs, and works from where npm puts it', () => {
+  const npm = (...args) => execFileSync('npm', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  const [{ filename, files }] = Object.values(JSON.parse(npm('pack', '--json', '--pack-destination', root)))
+  const tracked = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '.claude-plugin', 'bin', 'connectors', 'lib', 'page'], { cwd: repo, encoding: 'utf8' }).trim().split('\n')
+  const needed = tracked.filter(path => !/(^|\/)(tests\/|tsconfig\.json$)/.test(path))
+  assert.deepEqual(files.map(({ path }) => path).sort(), [...needed, 'LICENSE', 'README.md', 'SECURITY.md', 'package.json'].sort())
+
+  const prefix = join(root, 'npm')
+  npm('install', '--global', '--offline', '--no-audit', '--no-fund', '--prefix', prefix, join(root, filename))
+  const cli = join(prefix, 'bin', 'hwyl')
+  const ann = user('ann', ['claude', 'codex', 'pi'])
+  assert.equal(ann.hwyl(cli, '--version').stdout, version + '\n')
+  assert.equal(ann.hwyl(cli, 'setup').status, 0)
+  const folder = join(prefix, 'lib', 'node_modules', 'hwyl')
+  assert.deepEqual(ann.told(), [`plugin marketplace add ${folder}/`, 'plugin install hwyl@hwyl'])
+  assert.ok(existsSync(ann.at(...SKILL, 'SKILL.md')))
+  assert.ok(existsSync(ann.at(...EXTENSION, 'index.ts')))
+  assert.equal(readlinkSync(ann.at(...EXTENSION)), join(folder, 'connectors', 'pi'))
+})
+
+test('the plugins carry the version of the package', () => {
+  for (const plugin of ['claude', 'claude-card']) assert.equal(read(join(repo, 'connectors', plugin, '.claude-plugin', 'plugin.json')).version, version)
+})
+
+test('setup connects the tools that are there, moves links of an older Hwyl, and leaves the rest alone', () => {
+  const cli = join(repo, 'bin', 'hwyl')
+  const bob = user('bob', ['codex', 'pi'])
+  mkdirSync(bob.at('.codex', 'skills'), { recursive: true })
+  symlinkSync('/gone/hwyl/connectors/claude/skills/ask-agents', bob.at(...SKILL))
+  mkdirSync(bob.at(...EXTENSION), { recursive: true })
+  writeFileSync(bob.at(...EXTENSION, 'own.ts'), '')
+
+  const first = bob.hwyl(cli, 'setup')
+  assert.equal(first.status, 1)
+  assert.match(first.stderr, /Claude: not on this computer\n[^]*Codex: ready\n[^]*Pi: .*extensions\/hwyl is not from Hwyl/)
+  assert.equal(readlinkSync(bob.at(...SKILL)), join(repo, 'connectors/claude/skills/ask-agents'))
+  assert.deepEqual(readdirSync(bob.at(...EXTENSION)), ['own.ts'])
+
+  rmSync(bob.at(...EXTENSION), { recursive: true })
+  assert.equal(bob.hwyl(cli, 'setup').status, 0)
+  assert.equal(bob.hwyl(cli, 'setup').status, 0)
+  assert.equal(bob.hwyl(cli, 'setup', '--remove').status, 0)
+  for (const place of [SKILL, EXTENSION]) assert.equal(lstatSync(bob.at(...place), { throwIfNoEntry: false }), undefined)
+  assert.ok(existsSync(join(repo, 'connectors', 'pi', 'index.ts')))
+})
+
+test('setup --remove takes the plugin out of Claude Code', () => {
+  const eve = user('eve', ['claude'])
+  assert.equal(eve.hwyl(join(repo, 'bin', 'hwyl'), 'setup', '--remove').status, 0)
+  assert.deepEqual(eve.told(), ['plugin marketplace list --json', 'plugin marketplace remove hwyl'])
+})

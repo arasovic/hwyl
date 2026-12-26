@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Hwyl</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="room.css">
+  <script type="module" src="room.js"></script>
+  <aside id="menu">
+    <header>
+      <h1><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M14 10H34V32H62V46H34V90H14Z"/><path d="M86 90H66V68H38V54H66V10H86Z"/></svg>Hwyl</h1>
+      <button id="bell" type="button" aria-label="Notifications" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a4.6 4.6 0 0 0-4.6 4.6c0 3.9-1.4 5.4-1.4 5.4h12s-1.4-1.5-1.4-5.4A4.6 4.6 0 0 0 10 3Z"/><path d="M8.3 15.6a1.8 1.8 0 0 0 3.4 0"/><path class="off" d="M3.6 3.6l12.8 12.8"/></svg></button>
+    </header>
+    <button id="new" type="button">New chat</button>
+    <nav id="projects" aria-label="Projects"></nav>
+    <p id="bell-note" role="status" hidden></p>
+    <footer><button id="add-project" type="button">Add a project</button><button id="open-wishes" type="button">Instructions</button></footer>
+  </aside>
+  <main>
+    <p id="trouble" role="status" hidden></p>
+    <header id="head">
+      <button id="open-menu" type="button" aria-label="Show projects"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14"/></svg></button>
+      <input id="title" aria-label="Chat title" autocomplete="off" spellcheck="false">
+      <button id="open-aside" type="button" title="Ask something without disturbing the chat">Side chat</button>
+      <button id="archive" type="button">Archive</button>
+      <button id="open-side" type="button" aria-label="Show who is in this chat"></button>
+    </header>
+    <div id="scroll">
+      <ol id="messages" aria-live="polite"></ol>
+      <p id="working" hidden></p>
+      <section id="start" hidden>
+        <h2>What are we working on?</h2>
+        <label>Project <select id="project"></select></label>
+        <h3>Who works on it</h3>
+        <ul id="tools" class="agents"></ul>
+        <p id="no-tools" hidden>Hwyl found no agent on this computer. Install Claude Code, Codex or Pi first.</p>
+      </section>
+    </div>
+    <form id="composer" class="composer">
+      <ul id="quotes" class="quotes" aria-label="Quotes" hidden></ul>
+      <textarea id="text" rows="1" aria-label="Message" placeholder="Write a message" autofocus></textarea>
+      <div id="to" class="to" role="group" aria-label="Send to"></div>
+      <div id="hint" class="hint" role="status"></div>
+      <button type="submit">Send</button>
+    </form>
+  </main>
+  <aside id="side">
+    <section id="needs" hidden>
+      <h2>Needs you</h2>
+      <ul id="asks"></ul>
+    </section>
+    <section>
+      <header><h2>In this chat</h2><button id="invite" type="button">Add</button></header>
+      <ul id="team"></ul>
+    </section>
+  </aside>
+  <aside id="aside" aria-label="Side chat" hidden>
+    <header><h2>Side chat</h2><button id="leave-aside" type="button">Back to the chat</button><button id="close-aside" type="button" class="close" aria-label="Close the side chat">×</button></header>
+    <div id="aside-scroll">
+      <p id="aside-about"></p>
+      <ol id="aside-messages" aria-live="polite"></ol>
+      <p id="aside-working" hidden></p>
+    </div>
+    <form id="aside-composer" class="composer">
+      <ul id="aside-quotes" class="quotes" aria-label="Quotes" hidden></ul>
+      <textarea id="aside-text" rows="1" aria-label="Question" placeholder="Ask on the side"></textarea>
+      <div class="to">
+        <div id="aside-who" class="to" role="group" aria-label="Ask"></div>
+        <button id="aside-model" type="button" title="Choose the model"></button>
+      </div>
+      <div id="aside-hint" class="hint" role="status"></div>
+      <button type="submit">Ask</button>
+    </form>
+  </aside>
+  <div id="selected" class="floating" role="toolbar" aria-label="Selected text" hidden><button id="quote" type="button">Quote</button><button id="use" type="button"></button></div>
+  <form id="comment" class="floating" aria-label="Quote" hidden>
+    <p id="comment-on"></p>
+    <textarea id="comment-text" rows="1" aria-label="Comment" placeholder="Add an optional comment"></textarea>
+    <button type="submit" aria-label="Add to your message"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4M4.8 9.2 10 4l5.2 5.2"/></svg></button>
+  </form>
+  <dialog id="projects-dialog" closedby="any">
+    <header><h2>Add a project</h2><button type="button" class="close" aria-label="Close">×</button></header>
+    <form id="path-form">
+      <input id="path" placeholder="/path/to/folder" aria-label="Folder path" autocomplete="off" spellcheck="false">
+      <button type="submit">Add</button>
+    </form>
+    <button id="pick" type="button">Choose a folder…</button>
+    <p id="project-trouble" role="status"></p>
+    <h3>Folders you used lately</h3>
+    <ul id="folders" class="rows"></ul>
+  </dialog>
+  <dialog id="wishes-dialog" closedby="any">
+    <header><h2>Instructions</h2><button type="button" class="close" aria-label="Close">×</button></header>
+    <p>Every agent in your chats reads this. What you write in a chat comes first.</p>
+    <label>For <select id="wishes-for"></select></label>
+    <textarea id="wishes" rows="9" aria-label="Instructions" placeholder="Claude writes the code. Codex reviews it. Pi writes the tests."></textarea>
+    <p id="wishes-note" role="status"></p>
+    <button id="save-wishes" type="button">Save</button>
+  </dialog>
+  <dialog id="agent-dialog" closedby="any">
+    <header><h2 id="agent-name"></h2><button type="button" class="close" aria-label="Close">×</button></header>
+    <h3>Model</h3>
+    <input id="model-search" type="search" placeholder="Search" aria-label="Search models">
+    <ul id="models" class="rows"></ul>
+    <h3 id="effort-title">Thinking</h3>
+    <div id="efforts" role="group" aria-labelledby="effort-title"></div>
+    <p id="agent-note" role="status"></p>
+  </dialog>
+  <dialog id="invite-dialog" closedby="any">
+    <header><h2>Add to this chat</h2><button type="button" class="close" aria-label="Close">×</button></header>
+    <h3>Start a new agent</h3>
+    <ul id="fresh" class="agents"></ul>
+    <h3>Bring a session you have open</h3>
+    <p>Claude Code and Pi: type <code>/hwyl</code> in the session. Codex: pick the chat here.</p>
+    <input id="search" type="search" placeholder="Search" aria-label="Search your sessions">
+    <ul id="others" class="rows"></ul>
+  </dialog>
+</html>

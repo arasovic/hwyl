@@ -1,0 +1,44 @@
+{
+  "name": "hwyl",
+  "version": "0.1.0",
+  "description": "One chat for you and all your coding agents: Claude Code, Codex and Pi",
+  "license": "MIT",
+  "author": "Mehmet Aras (https://github.com/arasovic)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arasovic/hwyl.git"
+  },
+  "homepage": "https://github.com/arasovic/hwyl#readme",
+  "bugs": {
+    "url": "https://github.com/arasovic/hwyl/issues"
+  },
+  "keywords": [
+    "ai-agent",
+    "claude-code",
+    "codex",
+    "coding-agent",
+    "multi-agent",
+    "pi"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "hwyl": "bin/hwyl"
+  },
+  "files": [
+    ".claude-plugin/",
+    "bin/",
+    "connectors/",
+    "lib/",
+    "page/",
+    "SECURITY.md",
+    "!**/.claude-plugin/types/",
+    "!**/tests/",
+    "!**/tsconfig.json"
+  ],
+  "scripts": {
+    "test": "node --test test/*.mjs"
+  }
+}

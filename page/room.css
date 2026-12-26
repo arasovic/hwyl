@@ -1,0 +1,332 @@
+@font-face { font-family: "Instrument Sans"; src: url(fonts/instrument-sans.woff2) format("woff2"); font-weight: 400 700; font-stretch: 75% 100%; font-display: swap }
+@font-face { font-family: "JetBrains Mono"; src: url(fonts/jetbrains-mono.woff2) format("woff2"); font-weight: 100 800; font-display: swap }
+
+/* Each agent has a color. --need is only for what waits for the user. */
+:root {
+  color-scheme: light dark;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  --bg: light-dark(#f5f7f6, #0f1513);
+  --side: light-dark(#e9edeb, #0a0f0d);
+  --raise: light-dark(#ffffff, #151d1a);
+  --code: light-dark(#e6ebe8, #18211e);
+  --line: light-dark(#cfd7d3, #222e2a);
+  --edge: light-dark(#b0bcb6, #3a4a44);
+  --text: light-dark(#13201c, #dce6e1);
+  --dim: light-dark(#5c6b65, #82948d);
+  --main: light-dark(#13201c, #ffffff);
+  --need: light-dark(#a86100, #f4b740);
+  --bad: light-dark(#b3372f, #f08a80);
+  --claude: light-dark(#cb4a20, #ff8a65);
+  --codex: light-dark(#2a5be0, #7aa5ff);
+  --pi: light-dark(#0b8359, #4fdba6);
+  --c: var(--dim);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; display: grid; grid-template-columns: 236px minmax(0, 1fr) 316px; height: 100dvh; background: var(--bg); color: var(--text); font: 15px/1.58 "Instrument Sans", system-ui, sans-serif }
+body:has(#side[hidden]) { grid-template-columns: 236px minmax(0, 1fr) }
+h1, h2, h3, h4, p, ul, ol, blockquote { margin: 0; padding: 0; list-style: none }
+button, input, textarea, select { font: inherit; color: inherit }
+button { cursor: pointer; border: 0; padding: 0; background: none; border-radius: 7px; text-align: left }
+code, pre { font-family: var(--mono) }
+code { font-size: .87em; background: var(--code); border-radius: 4px; padding: .1em .36em; -webkit-box-decoration-break: clone; box-decoration-break: clone }
+pre { margin: 0; font-size: 12.5px; line-height: 1.6; background: var(--code); border-radius: 8px; padding: 11px 14px; overflow: auto }
+:focus-visible { outline: 2px solid var(--codex); outline-offset: 2px }
+* { scrollbar-width: thin; scrollbar-color: var(--line) transparent }
+
+.mark { width: 16px; height: 16px; flex: none; fill: var(--c) }
+.mark.busy { animation: work 1.6s ease-in-out infinite }
+@keyframes work { 50% { opacity: .35 } }
+
+aside { background: var(--side); display: flex; flex-direction: column; min-height: 0 }
+#menu { border-right: 1px solid var(--line); padding: 16px 10px; gap: 16px }
+#side { border-left: 1px solid var(--line); padding: 0 18px 18px; gap: 26px; overflow: auto }
+h1 { display: flex; align-items: center; gap: 10px; padding: 2px 10px; font-size: 17px; letter-spacing: -.01em }
+h1 svg { width: 21px; height: 21px }
+h1 path:first-child { fill: var(--claude) }
+h1 path:last-child { fill: var(--codex) }
+#new { border: 1px solid var(--line); background: var(--raise); border-radius: 8px; padding: 7px 12px; font-size: 14px; font-weight: 600 }
+#new:hover { border-color: var(--edge) }
+#projects { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-content: start }
+.project > header { display: flex; align-items: center; color: var(--dim); font-size: 13px; padding: 0 4px 3px 10px }
+.project > header span { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.project > header button { width: 24px; height: 24px; line-height: 1; font-size: 16px; text-align: center; opacity: 0 }
+.project:hover > header button, .project > header button:focus-visible { opacity: 1 }
+.project > header button:hover { background: var(--code); color: var(--text) }
+.project p { color: var(--dim); font-size: 14px; padding: 3px 10px }
+.chat { width: 100%; display: flex; align-items: center; gap: 5px; padding: 6px 10px; font-size: 14.5px }
+.chat:hover { background: var(--code) }
+.chat[aria-current=true] { background: light-dark(#ffffff, #17201d); font-weight: 600 }
+.chat span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.chat em { color: var(--dim); font-size: 12.5px; font-style: normal; font-weight: 400 }
+.chat .mark { width: 11px; height: 11px }
+.chat i { width: 8px; height: 8px; margin-left: 3px; border-radius: 50%; background: var(--main); flex: none }
+.chat.asking i { background: var(--need) }
+#menu > header { display: flex; justify-content: space-between; align-items: center }
+#bell { display: flex; padding: 5px; color: var(--dim) }
+#bell:hover { background: var(--code); color: var(--text) }
+#bell svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round }
+#bell[aria-pressed=true] { color: var(--text) }
+#bell[aria-pressed=true] .off { display: none }
+#bell-note { color: var(--dim); font-size: 13px; line-height: 1.45; padding: 0 10px }
+#menu footer { display: flex; justify-content: space-between }
+#menu footer button { color: var(--dim); font-size: 14px; padding: 4px 10px }
+#menu footer button:hover, #archive:hover, #open-aside:hover, #leave-aside:hover, #invite:hover, .more:hover { color: var(--text) }
+
+main { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
+#trouble { background: var(--need); color: light-dark(#fff, #0f1513); padding: 8px 20px; text-align: center; font-size: 14px; font-weight: 500 }
+#head { display: flex; align-items: center; gap: 12px; height: 58px; flex: none; padding: 0 28px; border-bottom: 1px solid var(--line) }
+body:has(#side[hidden]) #head { border-color: transparent }
+#open-menu, #open-side { display: none; align-items: center; gap: 5px; height: 36px; padding: 0 9px }
+#open-menu svg { width: 20px; height: 20px; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round }
+#title { flex: 1; min-width: 60px; font-size: 16px; font-weight: 600; border: 0; background: none; border-radius: 7px; padding: 4px 8px; text-overflow: ellipsis }
+#title:hover { background: var(--code) }
+#archive, #open-aside, #leave-aside { color: var(--dim); font-size: 14px; padding: 4px 8px; white-space: nowrap }
+
+#scroll { position: relative; isolation: isolate; flex: 1; overflow: auto; padding: 26px 36px 12px }
+#messages, #working, #start { max-width: 720px; margin: 0 auto }
+#messages { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px }
+.message { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 14px }
+.message > .mark { width: 18px; height: 18px; margin-top: 3px }
+.message header { display: flex; flex-wrap: wrap; gap: 0 7px; align-items: baseline; color: var(--dim); font-size: 13px }
+.message header b { color: var(--text); font-size: 14.5px; font-weight: 600 }
+.me { display: block }
+.me header { display: block }
+.headline .text { font-size: 18px; font-weight: 600; line-height: 1.45; letter-spacing: -.005em }
+.headline blockquote { font-size: 15px; font-weight: 400; line-height: 1.58; letter-spacing: 0 }
+.sending { opacity: .55 }
+.quiet { color: var(--dim); font-size: 14px; padding-left: 32px }
+.bad .text { color: var(--bad) }
+.question { margin-top: .7em; font-weight: 600 }
+.question.open::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 9px; border-radius: 50%; background: var(--need); vertical-align: .08em }
+.more { color: var(--dim); font-size: 13.5px; font-weight: 500; padding: 4px 0 }
+
+.text { overflow-wrap: anywhere }
+.text > * + *, .text li > * + *, .text blockquote > * + * { margin-top: .6em }
+.text p { white-space: pre-wrap }
+.text h4 { font-size: inherit; font-weight: 600 }
+.text > * + h4 { margin-top: 1.1em }
+.text > * + blockquote { margin-top: 1.1em }
+.text strong { font-weight: 600 }
+.text ol, .text ul { padding-left: 1.5em; display: grid; grid-template-columns: minmax(0, 1fr); gap: .28em }
+.text ol { list-style: decimal }
+.text ul { list-style: disc }
+.text li::marker { color: var(--dim); font-weight: 400 }
+.text a { color: var(--codex); text-underline-offset: 3px; text-decoration-thickness: 1px }
+.text blockquote { padding-left: 14px; border-left: 1px solid var(--edge); color: var(--dim) }
+.text hr { border: 0; border-top: 1px solid var(--line); margin: 1.1em 0 }
+.table { overflow: auto }
+table { border-collapse: collapse; font-size: 14px }
+th, td { text-align: left; vertical-align: top; padding: 5px 18px 5px 0; border-bottom: 1px solid var(--line); overflow-wrap: normal }
+th { font-weight: 600 }
+.folded { max-height: 400px; overflow: hidden; mask-image: linear-gradient(#000 calc(100% - 64px), transparent) }
+
+.between > button { display: flex; align-items: center; gap: 7px; margin-left: 32px; color: var(--dim); font-size: 14px }
+.between .mark { width: 13px; height: 13px }
+.between > button span { margin-left: 2px }
+u { text-underline-offset: 3px; text-decoration-color: var(--edge); text-decoration-thickness: 1px }
+.between > button:hover u, .setting:hover u { color: var(--text); text-decoration-color: currentColor }
+.between > ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 14px 0 0 32px; padding: 16px 18px; background: var(--side); border-radius: 10px; font-size: 14px }
+.between .message { gap: 0 11px }
+.between .message > .mark { width: 14px; height: 14px; margin-top: 4px }
+#working { display: flex; align-items: center; gap: 7px; padding: 24px 0 0 32px; color: var(--dim); font-size: 14px }
+#working .mark { width: 13px; height: 13px }
+#working span { margin-left: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+
+#side h2 { font-size: 14px; font-weight: 600; line-height: 58px }
+#side section:not([hidden]) + section h2 { line-height: 22px; padding-bottom: 10px }
+#side header { display: flex; justify-content: space-between; align-items: baseline }
+#invite { color: var(--dim); font-size: 14px; padding: 0 4px }
+#asks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px }
+.need { padding: 13px 14px; border: 1px solid color-mix(in oklab, var(--need), transparent 45%); border-radius: 10px; background: color-mix(in oklab, var(--need), transparent 93%); font-size: 14.5px; overflow-wrap: anywhere }
+.need > p:first-child { display: flex; gap: 9px; line-height: 1.4 }
+.need > p b { font-weight: 600 }
+.need .mark { width: 14px; height: 14px; margin-top: 3px }
+.need pre { background: none; border-radius: 0; padding: 6px 0 0; white-space: pre-wrap; max-height: 180px }
+.need p + p { padding-top: 6px }
+.need div { display: flex; flex-wrap: wrap; gap: 7px; padding-top: 12px }
+.need div button { flex: 1 1 auto; text-align: center; border: 1px solid var(--edge); padding: 5px 12px; font-size: 14px; font-weight: 600 }
+.need div button:hover { border-color: var(--need) }
+.need div .main { background: var(--need); border-color: transparent; color: light-dark(#fff, #0f1513) }
+.need .more { padding: 9px 0 0 }
+
+.member { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 0 11px; padding: 10px 0; border-top: 1px solid var(--line) }
+.member > .mark { margin-top: 4px }
+.who { grid-column: 2 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 14.5px }
+.who b, .pick b { font-weight: 600; white-space: nowrap }
+.who:hover .runs { color: var(--text) }
+.runs { display: flex; min-width: 0; color: var(--dim); font-size: 13px; white-space: pre }
+.runs span:first-child { overflow: hidden; text-overflow: ellipsis }
+.member p { grid-column: 2; display: flex; gap: 8px; min-width: 0; color: var(--dim); font-size: 13.5px }
+.member p span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.member p time { flex: none }
+.member.slow p span { white-space: normal }
+.working p span { color: var(--text) }
+.asking p span { color: var(--need); font-weight: 500 }
+.member div { display: flex; align-items: center; gap: 4px }
+.member div button { color: var(--dim); font-size: 13px }
+.member div button:hover { color: var(--text); background: var(--code) }
+.member .out { width: 0; overflow: hidden; font-size: 16px; line-height: 20px; text-align: center }
+.member:hover .out, .member .out:focus-visible { width: 20px }
+.stop { padding: 0 5px; margin-right: -5px }
+
+/* In a new chat the box follows the choices. */
+body:has(#side[hidden]) #scroll { flex: 0 1 auto; padding-bottom: 26px }
+#start { padding-top: 10dvh }
+#start h2 { font-size: 24px; font-weight: 600; letter-spacing: -.015em; padding-bottom: 20px }
+#start label, dialog label { display: flex; align-items: center; gap: 12px; color: var(--dim); font-size: 14px }
+#start select, dialog select { background: var(--raise); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; color: var(--text); font-size: 14.5px; font-weight: 500; max-width: 300px }
+#start h3 { font-size: 14px; font-weight: 600; padding: 28px 0 10px }
+#no-tools { color: var(--dim) }
+.agents li { display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--line) }
+.agents li:last-child { border-bottom: 1px solid var(--line) }
+.pick { position: relative; flex: 1; display: flex; align-items: center; gap: 11px; padding: 11px 4px }
+.pick[aria-pressed]::before { content: ""; width: 17px; height: 17px; flex: none; border: 1.5px solid var(--edge); border-radius: 5px }
+.pick[aria-pressed=true]::before { border-color: var(--main); background: var(--main) }
+.pick[aria-pressed=true]::after { content: ""; position: absolute; left: 4px; width: 17px; height: 17px; background: var(--bg); clip-path: polygon(20% 51%, 30% 41%, 43% 54%, 70% 26%, 80% 36%, 43% 74%) }
+.pick[aria-pressed=false] .mark { opacity: .5 }
+.pick[aria-pressed=false] b { color: var(--dim) }
+.pick:hover::before { border-color: var(--main) }
+.setting { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 4px; color: var(--dim); font-size: 13px }
+
+main > #needs { width: calc(100% - 72px); max-width: 720px; max-height: 45dvh; margin: 0 auto 6px; overflow: auto }
+main > #needs h2 { font-size: 14px; font-weight: 600; padding: 10px 0 8px }
+.composer { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px 12px; padding: 12px 10px 10px 16px; border: 1px solid var(--edge); border-radius: 12px; background: var(--raise) }
+.composer:focus-within { border-color: var(--dim) }
+#composer { width: calc(100% - 72px); max-width: 720px; margin: 6px auto 28px }
+.composer textarea { grid-column: 1 / -1; max-height: 36dvh; padding: 0 6px 0 0 }
+.composer textarea, #comment textarea { resize: none; field-sizing: content; border: 0; background: none }
+.composer textarea:focus-visible, #comment textarea:focus-visible { outline: none }
+.composer textarea:has(+ #to[hidden]) { grid-column: 1; align-self: center }
+::placeholder { color: var(--dim); opacity: 1 }
+.to { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--dim); font-size: 13.5px }
+#to::before { content: "To"; margin-right: 3px }
+#to button, #aside-who button { display: flex; align-items: center; gap: 6px; padding: 2px 9px; border: 1px solid var(--line) }
+.to button:hover { border-color: var(--edge) }
+.to button .mark { width: 11px; height: 11px; opacity: .55 }
+.to button[aria-pressed=true] { color: var(--text); border-color: var(--dim); font-weight: 600 }
+.to button[aria-pressed=true] .mark { opacity: 1 }
+.hint { position: absolute; top: 100%; left: 16px; right: 16px; padding-top: 4px; color: var(--dim); font-size: 13px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.composer > button { grid-column: 2 }
+
+/* What is quoted stands above the box as cards. */
+.quotes { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; max-height: 30dvh; margin: 0 0 2px -6px; overflow: auto }
+.quotes li { display: flex; align-items: flex-start; gap: 10px; padding: 7px 5px 7px 11px; border-radius: 8px; background: color-mix(in oklab, var(--text), transparent 92%); font-size: 14px; line-height: 1.5 }
+.quotes i { width: 18px; height: 18px; flex: none; margin-top: 1.5px; border-radius: 50%; background: var(--c); color: var(--bg); font: 600 11.5px/18px "Instrument Sans", system-ui, sans-serif; text-align: center }
+.quotes .open { flex: 1; min-width: 0 }
+.quotes .open > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.quotes span { color: var(--dim) }
+.quotes .open:hover span { color: var(--text) }
+.quotes b { font-weight: 500 }
+.quotes .out { width: 21px; height: 21px; flex: none; color: var(--dim); font-size: 17px; line-height: 1; text-align: center }
+.quotes .out:hover { background: var(--line); color: var(--text) }
+.pin { position: absolute; z-index: 1; width: 22px; height: 22px; border-radius: 50% 50% 50% 3px; background: var(--c); color: var(--bg); box-shadow: 0 0 0 2px var(--bg); font-size: 12px; font-weight: 600; line-height: 22px; text-align: center; transform: translateY(-75%) }
+.pin:hover { filter: brightness(1.12) }
+::highlight(quoted) { background-color: light-dark(#2a5be026, #7aa5ff38) }
+::selection { background-color: light-dark(#2a5be040, #7aa5ff59) }
+
+/* These float at the selected text. They are in the area that scrolls, so they move with it. */
+.floating { position: absolute; z-index: 2; border: 1px solid var(--edge); border-radius: 12px; background: var(--raise); box-shadow: 0 10px 32px #0004, 0 2px 6px #0002; transform: translateY(-100%) }
+.floating.below { transform: none }
+#selected, .pin { -webkit-user-select: none; user-select: none }
+#selected { display: flex; padding: 4px; white-space: nowrap }
+#selected button { padding: 4px 11px; border-radius: 8px; font-size: 14px; font-weight: 600 }
+#selected button:hover { background: var(--code) }
+#selected button + button { position: relative; margin-left: 9px }
+#selected button + button::before { content: ""; position: absolute; left: -5px; top: 6px; bottom: 6px; width: 1px; background: var(--line) }
+#comment { width: 400px; max-width: calc(100% - 16px); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; padding: 13px 10px 10px 14px }
+#comment p { grid-column: 1 / -1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-right: 6px; padding-left: 11px; border-left: 2px solid var(--edge); color: var(--dim); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere }
+#comment textarea { max-height: 24dvh; padding: 2px 0 }
+#comment button { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; background: var(--main); color: var(--bg) }
+#comment svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round }
+
+/* The side chat takes the place of the team. */
+body.aside { grid-template-columns: 236px minmax(0, 1fr) minmax(360px, 30%) }
+body.aside.drawer-menu { grid-template-columns: minmax(0, 1fr) minmax(340px, 42%) }
+#aside { border-left: 1px solid var(--line) }
+#aside > header { display: flex; justify-content: space-between; align-items: center; height: 58px; flex: none; padding: 0 12px 0 20px }
+#aside h2 { flex: 1; font-size: 16px; font-weight: 600 }
+#leave-aside { display: none }
+#aside-scroll { position: relative; isolation: isolate; flex: 1; overflow: auto; padding: 6px 20px 12px; font-size: 14.5px }
+#aside-about { color: var(--dim); font-size: 14px }
+#aside-messages { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px }
+#aside-messages:not(:empty) { padding-top: 20px }
+#aside .headline .text { font-size: 16px }
+#aside .headline blockquote { font-size: 14px }
+#aside .message { gap: 0 11px }
+#aside .message > .mark { width: 15px; height: 15px }
+#aside-working { display: flex; align-items: center; gap: 8px; padding-top: 18px; color: var(--dim); font-size: 14px }
+#aside-working span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#aside-working .mark { width: 13px; height: 13px }
+#aside-working button { padding: 0 6px }
+#aside-working button:hover { background: var(--code); color: var(--text) }
+#aside-composer { margin: 6px 12px 28px }
+#aside-model { padding: 2px 4px; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; text-decoration-thickness: 1px }
+#aside-model:hover { color: var(--text) }
+
+.composer > button, #path-form button, #save-wishes { background: var(--main); color: var(--bg); font-size: 14px; font-weight: 600; border-radius: 8px; padding: 6px 16px }
+
+dialog { width: min(540px, calc(100vw - 32px)); max-height: 80dvh; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--text); padding: 20px }
+dialog::backdrop { background: light-dark(#13201c66, #000a) }
+dialog[open] { display: flex; flex-direction: column; gap: 12px }
+dialog > header { display: flex; justify-content: space-between; align-items: center }
+dialog h2 { font-size: 17px; font-weight: 600 }
+dialog h3 { font-size: 13px; font-weight: 500; color: var(--dim); margin-top: 6px }
+dialog p { color: var(--dim); font-size: 14px }
+.close { font-size: 22px; line-height: 1; color: var(--dim); padding: 2px 8px }
+.close:hover { background: var(--code); color: var(--text) }
+dialog input { width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raise) }
+#path-form { display: flex; gap: 8px }
+#pick { border: 1px solid var(--line); border-radius: 8px; padding: 8px; text-align: center; font-weight: 500 }
+#pick:hover { border-color: var(--edge) }
+#project-trouble:empty { display: none }
+#project-trouble { color: var(--bad) }
+.rows { overflow: auto; min-height: 60px }
+.rows button { width: 100%; display: grid; padding: 7px 12px }
+.rows button:hover { background: var(--code) }
+.rows button > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.rows small { color: var(--dim); font-size: 13px }
+
+#wishes { resize: vertical; min-height: 150px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raise) }
+#save-wishes { align-self: flex-end }
+#save-wishes:disabled { background: var(--code); color: var(--dim); cursor: default }
+
+#agent-dialog { height: min(640px, 80dvh) }
+#models { flex: 1 }
+#models button[aria-pressed=true] { background: var(--code); box-shadow: inset 0 0 0 1px var(--edge) }
+#models i { margin-left: 8px; color: var(--dim); font-size: 13px; font-style: normal }
+.group { color: var(--dim); font-size: 13px; padding: 10px 12px 2px }
+#efforts { display: flex; flex-wrap: wrap; gap: 6px }
+#efforts:empty { display: none }
+#efforts button { border: 1px solid var(--line); padding: 4px 12px; font-size: 14px }
+#efforts button:hover { border-color: var(--edge) }
+#efforts button[aria-pressed=true] { background: var(--main); border-color: var(--main); color: var(--bg); font-weight: 600 }
+
+/* Without the room for it, a side is a drawer. room.js says when, because the side chat needs room too. */
+.drawer-side #side, .drawer-menu #menu { position: fixed; z-index: 2; visibility: hidden; transition: transform .18s, visibility .18s }
+.drawer-side #side { inset: 0 0 0 auto; width: min(316px, 85vw); transform: translateX(100%) }
+.drawer-menu #menu { inset: 0 auto 0 0; width: min(300px, 85vw); transform: translateX(-100%) }
+.drawer-side.side #side, .drawer-menu.menu #menu { visibility: visible; transform: none; box-shadow: 0 0 40px #0006 }
+.drawer-side #open-side, .drawer-menu #open-menu { display: flex }
+.drawer-side:not(.aside) { grid-template-columns: 236px minmax(0, 1fr) }
+.drawer-menu:not(.aside), .drawer-menu:not(.aside):has(#side[hidden]) { grid-template-columns: minmax(0, 1fr) }
+.drawer-menu #head { padding: 0 10px; gap: 4px }
+
+@media (max-width: 760px) {
+  body.aside.drawer-menu { grid-template-columns: minmax(0, 1fr) }
+  #aside { position: fixed; z-index: 3; inset: 0; border: 0 }
+  #leave-aside { display: block }
+  #scroll { padding: 20px 16px 8px }
+  #composer, main > #needs { width: calc(100% - 24px) }
+  .quiet { padding-left: 0 }
+  #working { padding: 20px 0 0 }
+  .between > button, .between > ol { margin-left: 0 }
+  .agents li { flex-wrap: wrap; gap: 0 }
+  .agents .setting { padding: 0 4px 10px 32px }
+  .agents .pick { flex-basis: 100% }
+}
+@media (hover: none) {
+  .member .out { width: 20px }
+  .project > header button { opacity: 1 }
+}
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important } }

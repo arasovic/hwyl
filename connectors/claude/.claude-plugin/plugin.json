@@ -1,0 +1,10 @@
+{
+  "name": "hwyl",
+  "version": "0.1.0",
+  "description": "Brings this Claude Code session into Hwyl, one chat for you and all your coding agents, when you type /hwyl",
+  "author": { "name": "Mehmet Aras", "url": "https://github.com/arasovic" },
+  "repository": "https://github.com/arasovic/hwyl",
+  "license": "MIT",
+  "dependencies": ["hwyl-card"],
+  "types": "./types/index.d.ts"
+}

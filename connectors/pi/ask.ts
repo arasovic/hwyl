@@ -1,0 +1,33 @@
+// Loaded only by run.mjs (pi -e). Pi has no permission system, so this is where Hwyl asks the user.
+import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
+
+import { isReading, ONLY_READ } from '../../lib/reading.mjs'
+import { isRisky } from '../../lib/risky.mjs'
+
+// Pi's own tools, and the search and web lookup tools of pi-fff and pi-web-access. Anything else has unknown effects.
+const READS = ['read', 'grep', 'find', 'ls', 'tool_search', 'ffgrep', 'fffind', 'fff-multi-grep', 'web_search', 'fetch_content', 'get_search_content', 'source_check']
+const SAFE = new Set([...READS, 'edit', 'write', 'codemode'])
+
+function question(tool: string, input: Record<string, unknown>) {
+  if (tool === 'bash' || tool === 'powershell') {
+    const command = String(input.command ?? '')
+    return isRisky(command) ? { command, title: 'Run a risky command', detail: command } : undefined
+  }
+  if (!SAFE.has(tool)) return { tool, title: `Use the tool ${tool}`, detail: JSON.stringify(input).slice(0, 2000) }
+}
+
+// In a side chat only these run. Pi still lists the others, because another list makes it read the whole conversation again.
+const canAside = (tool: string, input: Record<string, unknown>) => (tool === 'bash' ? isReading(input.command) : READS.includes(tool))
+
+export default function (pi: ExtensionAPI) {
+  pi.on('before_agent_start', event => {
+    const instructions = process.env.HWYL_INSTRUCTIONS
+    if (instructions) (event.systemPromptOptions.sections ??= {}).hwyl = instructions
+  })
+
+  pi.on('tool_call', async (event, ctx) => {
+    if (process.env.HWYL_ASIDE) return canAside(event.toolName, event.input as Record<string, unknown>) ? undefined : { block: true, reason: ONLY_READ }
+    const asked = question(event.toolName, event.input as Record<string, unknown>)
+    if (asked && !(await ctx.ui.confirm('hwyl:ask', JSON.stringify(asked)))) return { block: true, reason: 'The user said no.' }
+  })
+}

@@ -1,0 +1,41 @@
+// What the parts of the page are made with.
+const SVG = 'http://www.w3.org/2000/svg'
+
+// The mark of each tool. room.css has their colors. A tool that is not here gets a dot in a color of its own.
+const burst = Array.from({ length: 96 }, (_, i) => {
+  const angle = (i / 96) * 2 * Math.PI
+  const radius = 41 + 7 * Math.cos(8 * angle)
+  return [Math.cos(angle), Math.sin(angle)].map(part => (50 + radius * part).toFixed(1)).join(' ')
+})
+const MARKS = {
+  claude: 'M' + burst.join('L') + 'Z',
+  codex: 'M50 4 90 27V73L50 96 10 73V27Z',
+  pi: 'M6 12H94V34H82V92H60V34H40V92H18V34H6Z',
+}
+const DOT = 'M50 10a40 40 0 1 0 0 80a40 40 0 1 0 0-80Z'
+
+export const at = id => document.getElementById(id)
+
+export function make(tag, props = {}, ...children) {
+  const element = Object.assign(document.createElement(tag), props)
+  element.append(...children.filter(child => child !== undefined && child !== false))
+  return element
+}
+export const button = (text, onclick, props = {}) => make('button', { type: 'button', textContent: text, onclick, ...props })
+
+export function paint(element, tool) {
+  const hue = [...tool].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 360, 7)
+  element.style.setProperty('--c', MARKS[tool] ? `var(--${tool})` : `light-dark(hsl(${hue} 55% 38%), hsl(${hue} 65% 70%))`)
+  return element
+}
+
+export function mark(tool, isBusy) {
+  const svg = document.createElementNS(SVG, 'svg')
+  svg.setAttribute('viewBox', '0 0 100 100')
+  svg.setAttribute('class', isBusy ? 'mark busy' : 'mark')
+  svg.setAttribute('aria-hidden', 'true')
+  const path = document.createElementNS(SVG, 'path')
+  path.setAttribute('d', MARKS[tool] ?? DOT)
+  svg.append(path)
+  return paint(svg, tool)
+}

@@ -1,0 +1,214 @@
+#!/usr/bin/env node
+import { readFileSync } from 'node:fs'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { parseArgs } from 'node:util'
+
+import * as room from '../lib/room.mjs'
+import { tools } from '../lib/tools.mjs'
+
+const EXIT = { reply: 0, error: 1, timeout: 2, absent: 3, limit: 4, question: 5, noAnswer: 6, choose: 7 }
+const POLL_MS = 300
+const USAGE = `hwyl setup [--remove]          Connect Hwyl to Claude Code, Codex and Pi, or take it out
+hwyl open [folder]             Open Hwyl in the browser, with a folder as a project
+hwyl close                     Stop Hwyl and the sessions it runs
+
+For agents:
+  hwyl tell --to <name|id> [--new-task] [--timeout seconds] < message
+  hwyl wait [--timeout seconds]  Read the next answer
+  hwyl reply <message id> < answer
+  hwyl who [--all]               Who is here, and with --all which open chats can join
+  hwyl join | leave              Bring this Codex chat into Hwyl, or take it out
+  hwyl log [count]               What was said last
+`
+
+const out = text => void process.stdout.write(`${text}\n`)
+// Agents cut the output with head, which closes the pipe early.
+process.stdout.on('error', error => {
+  if (error.code !== 'EPIPE') throw error
+  process.exit(0)
+})
+const note = text => void process.stderr.write(`hwyl: ${text}\n`)
+
+function fail(code, text) {
+  note(text)
+  process.exit(code)
+}
+
+// Each tool names its own session in the environment of the commands it runs. A tool that does not can set HWYL_ME.
+function findSelf() {
+  const env = process.env
+  const [tool, session] = env.HWYL_ME?.split(':') ?? Object.entries({ pi: env.PI_SESSION_ID, codex: env.CODEX_THREAD_ID, claude: env.CLAUDE_CODE_SESSION_ID }).find(([, id]) => id) ?? []
+  return { tool, session, id: `${tool}-${session}` }
+}
+
+function whoAmI() {
+  const me = findSelf()
+  if (!room.isMemberId(me.id) || !me.session) fail(EXIT.error, 'run this from an agent session, or set HWYL_ME=<tool>:<session id>')
+  return me
+}
+
+function readMessage() {
+  const text = readFileSync(0, 'utf8').trim()
+  if (!text) fail(EXIT.error, 'no message on stdin')
+  return text
+}
+
+function age(at) {
+  const minutes = Math.max(0, Math.floor((Date.now() - at) / 60_000))
+  return minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
+}
+
+const memberRow = member => [`@${member.handle}`, member.id, member.title || 'untitled', member.cwd].join('\t')
+const sessionRow = tool => ({ session, title, cwd, at }) => [`${tool}-${session}`, title, cwd, `used ${age(at)} ago`].join('\t')
+const chatOf = me => room.findMember(me.id)?.chat
+
+function named(me, name, group) {
+  const same = group.filter(({ tool }) => tool === name)
+  if (same.length < 2) return same[0] ?? group.find(({ handle }) => handle === name)
+  // Several of one tool: the one this session talked to last is meant.
+  const isWith = (message, { id }) => (message.from === me.id && message.to.includes(id)) || (message.from === id && message.to.includes(me.id))
+  const last = room.history().findLast(message => same.some(member => isWith(message, member)))
+  if (last) return same.find(member => isWith(last, member))
+  fail(EXIT.choose, `several have that name. Nothing was sent. Send again with --to <id>:\n${same.map(memberRow).join('\n')}`)
+}
+
+async function findMember(me, name) {
+  const present = room.members().filter(({ id, chat }) => id !== me.id && chat)
+  const exact = present.find(({ id }) => id === name)
+  if (exact) return exact
+  const [tool] = name.split('-')
+  if (tools[tool]?.sessions && room.isMemberId(name)) {
+    const known = (await tools[tool].sessions()).find(({ session }) => `${tool}-${session}` === name)
+    if (known) return room.addMember({ tool, ...known, chat: chatOf(me) ?? room.chatFor(process.cwd()).id })
+  }
+  const wanted = name.replace(/^@/, '').toLowerCase()
+  const chat = chatOf(me)
+  // Someone in the same chat is meant first.
+  const found = (chat && named(me, wanted, present.filter(member => member.chat === chat))) || named(me, wanted, present)
+  if (found) return found
+  if (tools[wanted]?.sessions) fail(EXIT.choose, `no ${wanted} is in Hwyl yet. Nothing was sent. Send again with --to <id>:\n${(await room.joinable(wanted, process.cwd())).slice(0, 10).map(sessionRow(wanted)).join('\n')}`)
+  fail(EXIT.absent, `${name} is not in Hwyl. The user can add an agent on the page, or type /hwyl in an open session.${present.length ? ` Here now:\n${present.map(memberRow).join('\n')}` : ''}`)
+}
+
+// Two agents that wait for each other would both stand still. This command says that it waits before it looks, so of two that
+// ask each other at the same moment at least one sees the other.
+function standBy(me, ids, chat) {
+  const record = (event, more) => chat && room.record(chat, me.id, event, { for: ids, ...more })
+  process.on('exit', room.startWait(me.id, ids))
+  const other = room.findMember(ids.find(id => room.waitsFor(id, me.id)))
+  record(other ? 'refused' : 'wait')
+  if (!other) return process.on('exit', code => record('waited', { result: Object.keys(EXIT).find(name => EXIT[name] === code) }))
+  fail(EXIT.error, other.label + ' is waiting for your answer, so you would wait for each other. End your turn first: that message then reaches you, and your answer to it can hold your question.')
+}
+
+async function waitFor(me, member, find, seconds) {
+  const end = Date.now() + seconds * 1000
+  for (;;) {
+    // Presence is read first, so an answer written just before the member left is still found.
+    const isPresent = !member || room.members().some(({ id }) => id === member.id)
+    const found = find(room.unreadAnswers(me.id))
+    if (found) return show(me, found)
+    if (!isPresent) fail(EXIT.absent, member.label + ' left Hwyl')
+    if (Date.now() >= end) fail(EXIT.timeout, 'timeout: no answer yet, nothing is lost. Run: hwyl wait')
+    await sleep(POLL_MS)
+  }
+}
+
+function waitForAny(me, seconds) {
+  if (!room.unreadAnswers(me.id).length) standBy(me, room.awaited(me.id), chatOf(me))
+  return waitFor(me, undefined, unread => unread[0], seconds)
+}
+
+function show(me, message) {
+  room.markRead(me.id, message.id)
+  note(message.status === 'answer' ? `@${message.handle} answered ${message.replyTo}` : `@${message.handle} gave no answer to ${message.replyTo} (${message.status})`)
+  out(message.text)
+  const left = room.unreadAnswers(me.id).length
+  if (left) note(`${left} more unread; read with: hwyl wait`)
+  if (message.status !== 'answer') return EXIT.noAnswer
+  return room.QUESTION.test(message.text) ? EXIT.question : EXIT.reply
+}
+
+async function tell(options) {
+  const me = whoAmI()
+  if (!options.to) fail(EXIT.error, 'say who: --to <name>. See: hwyl who')
+  const text = readMessage()
+  const member = await findMember(me, options.to)
+  if (!options['new-task'] && room.rounds(me.id) >= room.MAX_ROUNDS) fail(EXIT.limit, `limit of ${room.MAX_ROUNDS} messages reached for this task. Ask the user how to go on.`)
+  if (member.isHosted) await (await import('../lib/server.mjs')).ensure()
+  standBy(me, [member.id], chatOf(me) ?? member.chat)
+  const message = await room.post({ from: me.id, chat: chatOf(me) ?? member.chat, to: [member], text, newTask: options['new-task'] })
+  note(`told @${member.handle}${member.title ? ` "${member.title}"` : ''} in ${member.cwd} (${message.id})`)
+  return waitFor(me, member, unread => unread.find(({ replyTo }) => replyTo === message.id), options.timeout)
+}
+
+function reply(id) {
+  const me = whoAmI()
+  if (room.findMember(me.id)?.isHosted) fail(EXIT.error, 'your final message is the answer. Hwyl sends it by itself.')
+  const asked = room.isMessageId(id) && room.history().find(message => message.id === id)
+  if (!asked || !asked.to.includes(me.id)) fail(EXIT.error, `no message ${JSON.stringify(id ?? '')} to this session`)
+  if (room.history().some(message => message.replyTo === id && message.from === me.id)) fail(EXIT.error, 'this message is already answered. There is nothing more to do.')
+  room.answer({ from: me.id, replyTo: id, text: readMessage() })
+  note('Hwyl has your answer')
+}
+
+async function who(all) {
+  const present = room.members()
+  const own = chatOf(findSelf())
+  const groups = room.chats().map(chat => ({ chat, rows: present.filter(member => member.chat === chat.id).map(memberRow) })).filter(({ rows }) => rows.length)
+  out(groups.map(({ chat, rows }) => `"${chat.title}"${chat.id === own ? ', this chat' : ''}:\n${rows.join('\n')}`).join('\n\n') || 'nobody is here')
+  if (!all) return
+  for (const tool of Object.keys(tools).filter(tool => tools[tool].sessions)) {
+    const rows = (await room.joinable(tool, process.cwd()).catch(error => fail(EXIT.error, error.message))).slice(0, 10).map(sessionRow(tool))
+    if (rows.length) out(`\nCan join, ${tool}:\n${rows.join('\n')}`)
+  }
+}
+
+async function joinRoom() {
+  const me = whoAmI()
+  if (!tools[me.tool]?.sessions) fail(EXIT.error, 'ask the user to type /hwyl in this session')
+  const known = (await tools[me.tool].sessions()).find(({ session }) => session === me.session)
+  const chat = chatOf(me) ?? room.chatFor(process.cwd()).id
+  const member = room.addMember({ cwd: process.cwd(), ...known, tool: me.tool, session: me.session, chat })
+  note(`this chat is in Hwyl as @${member.handle}`)
+}
+
+function leaveRoom() {
+  const me = whoAmI()
+  if (!tools[me.tool]?.sessions) fail(EXIT.error, 'ask the user to type /hwyl off in this session')
+  room.leave(me.id)
+  note('this chat left Hwyl')
+}
+
+function log(count = '20') {
+  if (!(Number(count) > 0)) fail(EXIT.error, 'log takes a number of messages')
+  const chat = chatOf(findSelf())
+  const said = room.history().filter(({ chats }) => !chat || chats.includes(chat))
+  for (const message of said.slice(-Number(count))) out(`--- ${new Date(message.at).toISOString()} ${message.from === room.USER ? 'user' : `@${message.handle}`}${message.replyTo ? ` answers ${message.replyTo}` : ` ${message.id}`}\n${message.text}`)
+}
+
+async function main() {
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' }, remove: { type: 'boolean' }, to: { type: 'string' }, 'new-task': { type: 'boolean' }, all: { type: 'boolean' }, timeout: { type: 'string', default: '600' } } })
+  if (values.help) return out(USAGE)
+  if (values.version) return out((await import('../lib/server.mjs')).version)
+  const [command, argument, extra] = positionals
+  const options = { ...values, timeout: Number(values.timeout) }
+  if (!(options.timeout >= 0)) fail(EXIT.error, '--timeout takes a number of seconds')
+  if (extra || (argument && !['reply', 'log', 'open'].includes(command))) fail(EXIT.error, USAGE)
+  if (command === 'setup') return (await import('../lib/setup.mjs')).setup({ note, isRemoval: values.remove })
+  room.placeNewcomers()
+  if (command === 'tell') return tell(options)
+  if (command === 'wait') return waitForAny(whoAmI(), options.timeout)
+  if (command === 'reply') return reply(argument)
+  if (command === 'who') return who(values.all)
+  if (command === 'join') return joinRoom()
+  if (command === 'leave') return leaveRoom()
+  if (command === 'log') return log(argument)
+  if (['open', 'close', 'serve'].includes(command)) return (await import('../lib/server.mjs'))[command]({ note, folder: argument })
+  fail(EXIT.error, USAGE)
+}
+
+main().then(
+  code => (process.exitCode = code ?? 0),
+  error => fail(EXIT.error, error.message),
+)
