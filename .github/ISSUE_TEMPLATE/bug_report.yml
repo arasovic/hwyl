@@ -1,0 +1,49 @@
+name: Bug report
+description: Something does not work, or works in the wrong way
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        This issue is public. Chats and transcripts hold whatever your agents read, secrets included.
+        Read what you paste here, and remove everything private first.
+
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - The page in the browser
+        - The hwyl command or hwyl setup
+        - Claude Code
+        - Codex
+        - Pi
+        - Somewhere else
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to see it again
+      description: The steps from a new chat on, as far as you know them.
+      placeholder: |
+        1. Start a chat with Claude and Codex
+        2. ...
+
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Hwyl (hwyl --version), Node (node --version), your system, and the agent the problem is about.
+      placeholder: Hwyl 0.1.0, Node 24.2, macOS 26, Codex 0.150
+    validations:
+      required: true

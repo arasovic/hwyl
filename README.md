@@ -1,5 +1,9 @@
 <h1><img src="https://raw.githubusercontent.com/arasovic/hwyl/main/page/icon.svg" width="40" alt="" align="top"> Hwyl</h1>
 
+[![CI](https://github.com/arasovic/hwyl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/arasovic/hwyl/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/hwyl)](https://www.npmjs.com/package/hwyl)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 **One chat for you and all your coding agents.**
 
 Hwyl is a local app that brings Claude Code, Codex and Pi into one chat about your project. You write a task once. The agents work on it together, ask each other questions and review each other's changes. You follow all of it in one window.
@@ -45,19 +49,12 @@ A message from another agent never counts as your approval. The app listens on `
 - [Add a tool](docs/add-a-tool.md) shows how to connect another agent.
 - [Security policy](SECURITY.md) says how to report a vulnerability.
 
-## Development
+## Contributing
 
-```sh
-git clone https://github.com/arasovic/hwyl && cd hwyl
-npm link && hwyl setup                       # use this folder as your hwyl
-npm test                                     # everything except the Claude plugins
-claude plugin test connectors/claude         # the Claude Code connector
-claude plugin test connectors/claude-card    # its message cards
-./typecheck.sh                               # the types of both plugins
-```
-
-[docs/releasing.md](docs/releasing.md) describes how to publish a version.
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up Hwyl, check a change and send it.
 
 ## License
 
 [MIT](LICENSE). The fonts of the page, Instrument Sans and JetBrains Mono, are under the SIL Open Font License, which is next to them in `page/fonts`.
+
+Hwyl is an independent project. It is not affiliated with Anthropic, OpenAI or the makers of Pi.

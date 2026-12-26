@@ -1,0 +1,21 @@
+name: Idea
+description: Something Hwyl should do, or do in another way
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What did you want to do
+      description: Tell us about the situation. There may be more than one way to solve it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: today
+    attributes:
+      label: What do you do today
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should change
