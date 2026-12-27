@@ -1,6 +1,6 @@
 # Add a tool
 
-Hwyl comes with Claude Code, Codex, Pi, GitHub Copilot, DeepSeek Harness, Antigravity and Grok Build. This page is for developers who want to connect another agent. There are two ways, and a tool can have both.
+Hwyl comes with Claude Code, Codex, Pi, GitHub Copilot, DeepSeek Harness, Antigravity, Grok Build and OpenCode. This page is for developers who want to connect another agent. There are two ways, and a tool can have both.
 
 ## Hwyl starts it
 
@@ -47,7 +47,7 @@ A tool that takes messages from outside, as Codex does, needs no connector insid
 
 ## A joined session asks the user
 
-A hook inside the tool can put a question on Hwyl's page before something runs, as `connectors/grok/gate.mjs` and `connectors/antigravity/joined.mjs` do. They share `lib/gate.mjs`.
+A hook inside the tool can put a question on Hwyl's page before something runs, as `connectors/grok/gate.mjs`, `connectors/antigravity/joined.mjs` and the OpenCode plugin in `connectors/opencode/joined` do. They share `lib/gate.mjs`.
 
 - Read `port` and `key` from `page.json` in Hwyl's folder, and send `POST /api/hook` to `127.0.0.1` with the key in the `authorization` header.
 - The body is `{ member, command, title, detail }` for a risky command, or `{ member, tool, title, detail }` for a tool with unknown effects. `member` is the id of the joined session.

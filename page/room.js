@@ -325,6 +325,7 @@ const UNANSWERED = {
   codex: ' If that chat is closed, open it in Codex.',
   antigravity: ' It may wait for you in Antigravity.',
   grok: ' It may wait for you in Grok Build.',
+  opencode: ' It may wait for you in OpenCode.',
 }
 
 function statusOf(member) {

@@ -23,6 +23,7 @@ body:
         - DeepSeek Harness
         - Antigravity
         - Grok Build
+        - OpenCode
         - Somewhere else
     validations:
       required: true

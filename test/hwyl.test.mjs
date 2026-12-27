@@ -80,8 +80,8 @@ chmodSync(codex, 0o755)
 const as = (tool, session) => ({ HWYL_ME: `${tool}:${session}` })
 
 function start(args, input = '', env = {}) {
-  const { CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, CURSOR_CONVERSATION_ID, PI_SESSION_ID, HWYL_ME, ...clean } = process.env
-  const child = spawn(process.execPath, [CLI, ...args], { cwd: root, env: { ...clean, PATH: join(root, 'bin') + ':/usr/bin:/bin', HWYL_HOME: home, CLAUDE_CONFIG_DIR: claudeConfig, CODEX_APP_RUNTIME_CLI_PATH: codex, COPILOT_CLI_PATH: join(root, 'no-copilot'), DSH_CLI_PATH: join(root, 'no-dsh'), ANTIGRAVITY_CLI_PATH: join(root, 'no-antigravity'), GROK_CLI_PATH: join(root, 'no-grok'), GROK_BUILD_PATH: join(root, 'no-grok'), ...env } })
+  const { CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, CURSOR_CONVERSATION_ID, PI_SESSION_ID, OPENCODE_SESSION_ID, HWYL_ME, ...clean } = process.env
+  const child = spawn(process.execPath, [CLI, ...args], { cwd: root, env: { ...clean, PATH: join(root, 'bin') + ':/usr/bin:/bin', HWYL_HOME: home, CLAUDE_CONFIG_DIR: claudeConfig, CODEX_APP_RUNTIME_CLI_PATH: codex, COPILOT_CLI_PATH: join(root, 'no-copilot'), DSH_CLI_PATH: join(root, 'no-dsh'), ANTIGRAVITY_CLI_PATH: join(root, 'no-antigravity'), GROK_CLI_PATH: join(root, 'no-grok'), GROK_BUILD_PATH: join(root, 'no-grok'), OPENCODE_CLI_PATH: join(root, 'no-opencode'), ...env } })
   child.stdin.on('error', () => {})
   child.stdin.end(input)
   return child

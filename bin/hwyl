@@ -8,7 +8,7 @@ import { tools } from '../lib/tools.mjs'
 
 const EXIT = { reply: 0, error: 1, timeout: 2, absent: 3, limit: 4, question: 5, noAnswer: 6, choose: 7 }
 const POLL_MS = 300
-const USAGE = `hwyl setup [--remove]          Connect Hwyl to Claude Code, Codex, Pi, Copilot, DeepSeek and Antigravity, or take it out
+const USAGE = `hwyl setup [--remove]          Connect Hwyl to Claude Code, Codex, Pi, Copilot, DeepSeek, Antigravity, Grok and OpenCode, or take it out
 hwyl open [folder]             Open Hwyl in the browser, with a folder as a project
 hwyl close                     Stop Hwyl and the sessions it runs
 
@@ -17,7 +17,7 @@ For agents:
   hwyl wait [--timeout seconds]  Read the next answer
   hwyl reply <message id> < answer
   hwyl who [--all]               Who is here, and with --all which open chats can join
-  hwyl join | leave              Bring this Codex or Antigravity chat into Hwyl, or take it out
+  hwyl join | leave              Bring this Codex, Antigravity, Grok or OpenCode chat into Hwyl, or take it out
   hwyl log [count]               What was said last
 `
 
@@ -35,10 +35,11 @@ function fail(code, text) {
 }
 
 // Each tool names its own session in the environment of the commands it runs. A tool that does not can set HWYL_ME.
-// Grok's name comes before Claude Code's: its app hands on the environment it was started from, Claude Code's included.
+// The names of OpenCode and Grok come before the others: OpenCode's background service and Grok's app hand on the
+// environment they were started from, another tool's name included.
 function findSelf() {
   const env = process.env
-  const [tool, session] = env.HWYL_ME?.split(':') ?? Object.entries({ pi: env.PI_SESSION_ID, codex: env.CODEX_THREAD_ID, grok: env.CURSOR_CONVERSATION_ID, claude: env.CLAUDE_CODE_SESSION_ID, copilot: env.COPILOT_AGENT_SESSION_ID, deepseek: env.DSH_SESSION_ID, antigravity: env.ANTIGRAVITY_CONVERSATION_ID }).find(([, id]) => id) ?? []
+  const [tool, session] = env.HWYL_ME?.split(':') ?? Object.entries({ opencode: env.OPENCODE_SESSION_ID, pi: env.PI_SESSION_ID, codex: env.CODEX_THREAD_ID, grok: env.CURSOR_CONVERSATION_ID, claude: env.CLAUDE_CODE_SESSION_ID, copilot: env.COPILOT_AGENT_SESSION_ID, deepseek: env.DSH_SESSION_ID, antigravity: env.ANTIGRAVITY_CONVERSATION_ID }).find(([, id]) => id) ?? []
   return { tool, session, id: `${tool}-${session}` }
 }
 

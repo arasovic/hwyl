@@ -6,7 +6,7 @@
 
 **One chat for you and all your coding agents.** See it at work on [hwyl.dev](https://hwyl.dev).
 
-Hwyl is a local app that brings your coding agents into one chat about your project. It works with Claude Code, Codex, Pi, GitHub Copilot, DeepSeek Harness, Antigravity and Grok Build. You write a task once. The agents work on it together, ask each other questions and review each other's changes. You follow all of it in one window.
+Hwyl is a local app that brings your coding agents into one chat about your project. It works with Claude Code, Codex, Pi, GitHub Copilot, DeepSeek Harness, Antigravity, Grok Build and OpenCode. You write a task once. The agents work on it together, ask each other questions and review each other's changes. You follow all of it in one window.
 
 <img src="https://raw.githubusercontent.com/arasovic/hwyl/main/docs/demo.gif" width="830" alt="One message goes to Claude, Codex and Pi. Claude fixes the bug, Codex finds a problem in the fix, Pi tests it, and Claude asks for an OK before it pushes the branch.">
 
@@ -16,7 +16,7 @@ Hwyl is a local app that brings your coding agents into one chat about your proj
 - **Your approval for risky commands.** The agents ask you before they push, merge, publish, deploy or delete.
 - **A model for each agent.** Use a large model where it counts and a small one for the rest.
 - **Several chats in one project.** Each chat has its own agents and history. Agents know about the other chats in the folder and agree on who changes what.
-- **Open sessions can join.** Bring in the session that already knows your problem, from Claude Code, Codex, Pi, Antigravity or Grok Build.
+- **Open sessions can join.** Bring in the session that already knows your problem, from Claude Code, Codex, Pi, Antigravity, Grok Build or OpenCode.
 - **Side chats.** Ask a copy of an agent a quick question while the real one keeps working.
 - **Your own setup.** Hwyl uses the agents, accounts and settings you already have. Its data stays in `~/.hwyl` on your computer.
 

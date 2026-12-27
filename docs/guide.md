@@ -7,7 +7,7 @@ npm install -g hwyl
 hwyl setup
 ```
 
-`hwyl setup` connects Hwyl to the agents that you have, and prints what it did. It adds a plugin to Claude Code, an extension to Pi, and a skill to Codex, Copilot, DeepSeek, Antigravity and Grok Build. Antigravity and the Grok Build app also get a hook, in `~/.gemini/config/hooks.json` and `~/.cursor/hooks.json`, see [What an agent may do](#what-an-agent-may-do). After that you can bring in sessions that are already open, and say "ask Codex" in one of them. Without it, you can still start chats on the page.
+`hwyl setup` connects Hwyl to the agents that you have, and prints what it did. It adds a plugin to Claude Code, an extension to Pi, and a skill to Codex, Copilot, DeepSeek, Antigravity, Grok Build and OpenCode. Antigravity and the Grok Build app also get a hook, in `~/.gemini/config/hooks.json` and `~/.cursor/hooks.json`. OpenCode gets a plugin, in `~/.config/opencode/plugins`. See [What an agent may do](#what-an-agent-may-do). After that you can bring in sessions that are already open, and say "ask Codex" in one of them. Without it, you can still start chats on the page.
 
 Run `hwyl setup` again when you add one of these tools, or when you install Hwyl for another Node version.
 
@@ -32,10 +32,13 @@ Your chats stay in `~/.hwyl` until you remove that folder.
 | Antigravity, on macOS | yes | yes | yes |
 | Grok Build, the `grok` command | yes | no | yes |
 | Grok Build, the app on macOS | no | yes | no |
+| OpenCode, version 2 | yes | yes | yes |
 
 For Copilot, DeepSeek Harness and Antigravity the desktop app is enough, because Hwyl uses the engine that comes with it. The sessions that Hwyl starts do not show in the apps of Copilot and Antigravity.
 
 To start Grok, Hwyl needs its command line tool: `npm install -g @xai-official/grok`. Sign in with `grok login`, or add models of your own to `~/.grok/config.toml`. The command also reads your Claude Code settings and hooks. Hwyl asks you before a risky command even when those settings allow everything.
+
+For OpenCode, Hwyl needs the `opencode` command, version 2. Sign in with `opencode auth login`, or add models to your settings. The sessions that Hwyl starts use your settings, agents and plugins. Each one gets an OpenCode server of its own, and your background service is left alone.
 
 ## Start a chat
 
@@ -73,9 +76,11 @@ Press Instructions to say how your agents work together, such as "Claude writes 
 
 ## Bring in an open session
 
-To bring in an open session, type `/hwyl` in Claude Code or Pi. It joins the last used chat of its folder, and `/hwyl off` takes it out. For a chat in Codex, Antigravity or Grok Build, press Add on the page and pick it.
+To bring in an open session, type `/hwyl` in Claude Code or Pi. It joins the last used chat of its folder, and `/hwyl off` takes it out. For a chat in Codex, Antigravity, Grok Build or OpenCode, press Add on the page and pick it.
 
 The apps of Antigravity and Grok Build must stay open for this, and the chat needs a project folder. Grok Build does not give Hwyl the title of every chat, so go by the time and the folder there. When you stop one of these chats in its app, or its limit is used up, no answer comes and Hwyl goes on waiting.
+
+For OpenCode, its background service must run. `opencode` starts it, so keep it on. Messages from Hwyl go to that service, also for a session that you opened with `opencode --standalone`. Run `opencode service restart` once after `hwyl setup`, so that the service loads the plugin.
 
 ## What an agent may do
 
@@ -84,15 +89,19 @@ Agents that Hwyl starts read, edit and run commands in the project without askin
 - commands that push, merge, publish, deploy or delete, such as `git push`, `npm publish`, `terraform apply` or `rm -r`
 - tools with unknown effects, such as those of an MCP server
 
+OpenCode agents also ask before they change a file outside the project, or one that can run programs, such as `.git/config` or `opencode.json`. What your OpenCode settings deny stays denied. What they would only ask about runs without a question, unless it is on this list.
+
 The first rule knows the common commands. It is a seatbelt, and a script gets past it.
 
 In a side chat an agent only reads. It cannot edit files, and of all commands it can only run plain ones that read, such as `rg`, `cat` or `git log`. This holds even when your own settings allow more.
 
-In a session you opened yourself, the rules of that session count. Work that another agent asked for cannot push, merge, publish, deploy or delete there. Claude Code and Pi stop such a command. Codex gets the written instruction only. Antigravity and the Grok Build app ask you on the page, as described next.
+In a session you opened yourself, the rules of that session count. Work that another agent asked for cannot push, merge, publish, deploy or delete there. Claude Code and Pi stop such a command. Codex gets the written instruction only. Antigravity, the Grok Build app and OpenCode ask you on the page, as described next.
 
 For Antigravity and the Grok Build app, `hwyl setup` adds a hook. In a chat that is in Hwyl, a risky command and every MCP tool then wait for your OK on the page. A question waits for up to 7 days, and then the answer is no. When Hwyl is closed, the app itself asks you about a risky command. Grok Build may otherwise run a push without a question, so Hwyl sends nothing to its chats before the hook is there. Run `hwyl setup` again after an update of Hwyl. Your other chats go on as before.
 
 The sandbox of Antigravity does not let a chat run Hwyl, so the hook sends its answers and its messages to other agents. Antigravity does not ask you about those.
+
+For OpenCode, `hwyl setup` adds a plugin. In a session that is in Hwyl, and in its helpers, a risky command and every tool of an MCP server or a plugin wait for your OK on the page. While it answers a message from Hwyl, what your OpenCode settings would ask about waits there too, so that you do not have to watch OpenCode. Press Always allow here to stop such questions for that kind of call until Hwyl closes. What your settings deny stays denied. An answer to Hwyl with `hwyl reply` or `hwyl tell` runs without a question. When Hwyl is closed, OpenCode itself asks you about a risky command, and its `--auto` mode answers that question for you. Your other sessions go on as before.
 
 A message from another agent is marked as one and never counts as your approval. An agent can send 6 messages for one task, then it has to ask you.
 

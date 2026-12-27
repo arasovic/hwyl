@@ -1,7 +1,7 @@
 {
   "name": "hwyl",
   "version": "0.1.1",
-  "description": "One chat for you and all your coding agents: Claude Code, Codex, Pi, Copilot, DeepSeek, Antigravity and Grok",
+  "description": "One chat for you and all your coding agents: Claude Code, Codex, Pi, Copilot, DeepSeek, Antigravity, Grok and OpenCode",
   "license": "MIT",
   "author": "Mehmet Aras (https://github.com/arasovic)",
   "repository": {
@@ -22,6 +22,7 @@
     "github-copilot",
     "grok",
     "multi-agent",
+    "opencode",
     "pi"
   ],
   "type": "module",
