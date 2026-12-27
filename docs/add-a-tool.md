@@ -44,3 +44,14 @@ Write every file under another name first and rename it, so that nobody reads ha
 The part of a prompt after the line `--- Hwyl ---` is for the agent. When your tool lets you draw messages, hide it from the user.
 
 A tool that takes messages from outside, as Codex does, needs no connector inside it. Give it a `push` in `lib/tools.mjs`.
+
+## A joined session asks the user
+
+A hook inside the tool can put a question on Hwyl's page before something runs, as `connectors/grok/gate.mjs` and `connectors/antigravity/joined.mjs` do. They share `lib/gate.mjs`.
+
+- Read `port` and `key` from `page.json` in Hwyl's folder, and send `POST /api/hook` to `127.0.0.1` with the key in the `authorization` header.
+- The body is `{ member, command, title, detail }` for a risky command, or `{ member, tool, title, detail }` for a tool with unknown effects. `member` is the id of the joined session.
+- The request stays open until the user chooses, and answers `{ yes: true }` or `{ yes: false }`. A command that `lib/risky.mjs` does not know gets `true` at once, and so does a tool that the user allowed for good.
+- Any other status means that Hwyl cannot ask, for example when the session is in no open chat. Close the request to take the question away.
+- Give the hook a time limit in the tool that is longer than your own wait, and say no when your wait ends. Some tools let a call run when a hook fails or runs out of time.
+- A tool whose sandbox cannot run Hwyl lets the hook send the message, as `connectors/antigravity/joined.mjs` does. For the form that `isHwylMessage()` accepts, and nothing else, the hook runs Hwyl itself and replaces the command with one that only prints what Hwyl said.

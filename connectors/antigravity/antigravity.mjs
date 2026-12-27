@@ -1,14 +1,27 @@
-// What Hwyl needs to know about the Antigravity app: where its engine is, and the chats the user has open in it.
+// What Hwyl needs to know about the Antigravity app: where its engine is, the chats the user has open in it, and the hook
+// (joined.mjs) that asks the user about what such a chat does.
 import { execFile } from 'node:child_process'
-import { accessSync, constants, existsSync, readdirSync, readFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
+import { HOOK_SECONDS, WAIT_SECONDS } from '../../lib/gate.mjs'
+import { home } from '../../lib/room.mjs'
+
 const LIMIT_MS = 30_000
+const GATE = fileURLToPath(new URL('./joined.mjs', import.meta.url))
+// The gate of any copy of Hwyl ends like this.
+const ANY_GATE = join('/connectors', 'antigravity', "joined.mjs'")
+const HOOK = 'hwyl-gate'
+// The tools that run a command or call a tool of a server. No other one waits for the hook.
+const GATED = 'run_command|run_workflow|manage_task|call_mcp_tool|mcp_.*'
 
 export const appData = () => join(homedir(), '.gemini', 'antigravity')
+// The user's own hooks, which the app reads for every chat.
+const hooksFile = () => join(homedir(), '.gemini', 'config', 'hooks.json')
+const quoted = text => `'${text.replaceAll("'", "'\\''")}'`
 export const conversationFile = (data, session) => join(data, 'conversations', session + '.db')
 
 const executable = path => {
@@ -43,6 +56,38 @@ function openApp() {
       return { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:' + httpPort, ANTIGRAVITY_CSRF_TOKEN: csrfToken }
     } catch {}
   }
+}
+
+// Puts Hwyl's hook in place of the one an earlier Hwyl left, or takes it out, and keeps all other hooks of the user.
+function editHooks(entry) {
+  let text
+  try {
+    text = readFileSync(hooksFile(), 'utf8')
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+  let hooks
+  try {
+    hooks = JSON.parse(text ?? '{}')
+  } catch {
+    throw new Error(`${hooksFile()} is not valid JSON. Fix it and run this again`)
+  }
+  const isOurs = !!JSON.stringify(hooks[HOOK])?.includes(ANY_GATE)
+  if (!entry && !isOurs) return
+  if (hooks[HOOK] && !isOurs) throw new Error(`${hooksFile()} has a hook "${HOOK}" that is not from Hwyl. Rename it and run this again`)
+  delete hooks[HOOK]
+  if (entry) hooks[HOOK] = entry
+  if (!Object.keys(hooks).length) return rmSync(hooksFile())
+  mkdirSync(dirname(hooksFile()), { recursive: true })
+  writeFileSync(hooksFile(), JSON.stringify(hooks, null, 2) + '\n')
+}
+
+export const gate = {
+  add() {
+    const command = [process.execPath, GATE, home].map(quoted).join(' ') + ' ' + WAIT_SECONDS
+    editHooks({ PreToolUse: [{ matcher: GATED, hooks: [{ type: 'command', command, timeout: HOOK_SECONDS }] }] })
+  },
+  remove: () => editHooks(),
 }
 
 export async function push(session, text) {

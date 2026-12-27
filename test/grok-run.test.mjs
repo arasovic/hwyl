@@ -129,7 +129,7 @@ test('the gate is added to and removed from the hooks of the user, which stay', 
   assert.equal(added.beforeShellExecution.length, 2)
   assert.deepEqual(added.beforeShellExecution[0], own)
   assert.deepEqual(added.beforeMCPExecution, [added.beforeShellExecution[1]])
-  assert.ok(added.beforeMCPExecution[0].command.endsWith(`'${GATE}' '${process.env.HWYL_HOME}'`))
+  assert.ok(added.beforeMCPExecution[0].command.includes(`'${GATE}' '${process.env.HWYL_HOME}' `))
   assert.deepEqual(added.stop, [own])
   gate.remove()
   assert.deepEqual(read(hooks), { version: 1, hooks: { beforeShellExecution: [own], stop: [own] } })

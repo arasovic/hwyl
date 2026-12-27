@@ -38,6 +38,7 @@ const DEEPSEEK_SKILL = ['.dsh', 'skills', 'ask-agents']
 const ANTIGRAVITY_SKILL = ['.gemini', 'config', 'skills', 'ask-agents']
 const GROK_SKILL = ['.grok', 'skills', 'ask-agents']
 const GROK_HOOKS = ['.cursor', 'hooks.json']
+const ANTIGRAVITY_HOOKS = ['.gemini', 'config', 'hooks.json']
 
 test('the package has all that git has of the parts it needs, and works from where npm puts it', () => {
   const npm = (...args) => execFileSync('npm', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
@@ -60,6 +61,7 @@ test('the package has all that git has of the parts it needs, and works from whe
   assert.ok(existsSync(ann.at(...ANTIGRAVITY_SKILL, 'SKILL.md')))
   assert.ok(existsSync(ann.at(...GROK_SKILL, 'SKILL.md')))
   assert.match(readFileSync(ann.at(...GROK_HOOKS), 'utf8'), /connectors\/grok\/gate\.mjs/)
+  assert.match(readFileSync(ann.at(...ANTIGRAVITY_HOOKS), 'utf8'), /connectors\/antigravity\/joined\.mjs/)
   assert.ok(existsSync(ann.at(...EXTENSION, 'index.ts')))
   assert.equal(readlinkSync(ann.at(...EXTENSION)), join(folder, 'connectors', 'pi'))
 })
@@ -86,7 +88,7 @@ test('setup connects the tools that are there, moves links of an older Hwyl, and
   assert.equal(bob.hwyl(cli, 'setup').status, 0)
   assert.equal(bob.hwyl(cli, 'setup').status, 0)
   assert.equal(bob.hwyl(cli, 'setup', '--remove').status, 0)
-  for (const place of [SKILL, EXTENSION, COPILOT_SKILL, DEEPSEEK_SKILL, ANTIGRAVITY_SKILL, GROK_SKILL, GROK_HOOKS]) assert.equal(lstatSync(bob.at(...place), { throwIfNoEntry: false }), undefined)
+  for (const place of [SKILL, EXTENSION, COPILOT_SKILL, DEEPSEEK_SKILL, ANTIGRAVITY_SKILL, ANTIGRAVITY_HOOKS, GROK_SKILL, GROK_HOOKS]) assert.equal(lstatSync(bob.at(...place), { throwIfNoEntry: false }), undefined)
   assert.ok(existsSync(join(repo, 'connectors', 'pi', 'index.ts')))
 })
 

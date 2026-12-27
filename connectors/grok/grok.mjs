@@ -7,6 +7,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { HOOK_SECONDS, WAIT_SECONDS } from '../../lib/gate.mjs'
 import { home } from '../../lib/room.mjs'
 import { call } from './daemon.mjs'
 
@@ -68,16 +69,26 @@ function editHooks(entries) {
   writeFileSync(hooksFile(), JSON.stringify(config, null, 2) + '\n')
 }
 
+// Grok runs this in a shell. With "failClosed" it refuses the call when the hook fails or runs out of time. Without the
+// test in front, a Hwyl or a node that was removed would then refuse every command of every chat.
+function commandOf(node) {
+  const [run, script, folder] = [node, GATE, home].map(quoted)
+  return `if [ -x ${run} ] && [ -f ${script} ]; then ${run} ${script} ${folder} ${WAIT_SECONDS}; else echo '{}'; fi`
+}
+
 export const gate = {
-  add: () => editHooks([{ command: [process.execPath, GATE, home].map(quoted).join(' ') }]),
+  add: () => editHooks([{ command: commandOf(process.execPath), timeout: HOOK_SECONDS, failClosed: true }]),
   remove: () => editHooks([]),
 }
 
-// Both hooks name this gate, this folder of Hwyl and a node that is still there.
+// Both hooks are what add() makes for this gate and this folder of Hwyl, with a node that is still there.
 function isGated() {
   const hooks = readHooks()?.hooks
-  const tail = ` ${quoted(GATE)} ${quoted(home)}`
-  return STEPS.every(step => hooks?.[step]?.some(({ command }) => command?.endsWith(tail) && existsSync(command.slice(1, -tail.length - 1))))
+  const isOurs = ({ command, timeout, failClosed }) => {
+    const node = /^if \[ -x '([^']+)'/.exec(command)?.[1]
+    return !!node && command === commandOf(node) && timeout === HOOK_SECONDS && failClosed === true && existsSync(node)
+  }
+  return STEPS.every(step => hooks?.[step]?.some(isOurs))
 }
 
 // The host can outlive the app, and then nobody sees what a chat does or asks.
