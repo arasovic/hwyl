@@ -7,7 +7,7 @@ npm install -g hwyl
 hwyl setup
 ```
 
-`hwyl setup` connects Hwyl to the agents that you have, and prints what it did. It adds a plugin to Claude Code, an extension to Pi, and a skill to Codex, Copilot, DeepSeek, Antigravity and Grok Build. Grok Build also gets a hook in `~/.cursor/hooks.json`, see [What an agent may do](#what-an-agent-may-do). After that you can bring in sessions that are already open, and say "ask Codex" in one of them. Without it, you can still start chats on the page.
+`hwyl setup` connects Hwyl to the agents that you have, and prints what it did. It adds a plugin to Claude Code, an extension to Pi, and a skill to Codex, Copilot, DeepSeek, Antigravity and Grok Build. Antigravity and the Grok Build app also get a hook, in `~/.gemini/config/hooks.json` and `~/.cursor/hooks.json`, see [What an agent may do](#what-an-agent-may-do). After that you can bring in sessions that are already open, and say "ask Codex" in one of them. Without it, you can still start chats on the page.
 
 Run `hwyl setup` again when you add one of these tools, or when you install Hwyl for another Node version.
 
@@ -30,9 +30,12 @@ Your chats stay in `~/.hwyl` until you remove that folder.
 | GitHub Copilot | yes | no | yes |
 | DeepSeek Harness | yes | no | yes |
 | Antigravity, on macOS | yes | yes | yes |
-| Grok Build, on macOS | no | yes | no |
+| Grok Build, the `grok` command | yes | no | yes |
+| Grok Build, the app on macOS | no | yes | no |
 
 For Copilot, DeepSeek Harness and Antigravity the desktop app is enough, because Hwyl uses the engine that comes with it. The sessions that Hwyl starts do not show in the apps of Copilot and Antigravity.
+
+To start Grok, Hwyl needs its command line tool: `npm install -g @xai-official/grok`. Sign in with `grok login`, or add models of your own to `~/.grok/config.toml`. The command also reads your Claude Code settings and hooks. Hwyl asks you before a risky command even when those settings allow everything.
 
 ## Start a chat
 
@@ -85,9 +88,11 @@ The first rule knows the common commands. It is a seatbelt, and a script gets pa
 
 In a side chat an agent only reads. It cannot edit files, and of all commands it can only run plain ones that read, such as `rg`, `cat` or `git log`. This holds even when your own settings allow more.
 
-In a session you opened yourself, the rules of that session count. Work that another agent asked for cannot push, merge, publish, deploy or delete there. Claude Code and Pi stop such a command. Codex and Antigravity get the written instruction only.
+In a session you opened yourself, the rules of that session count. Work that another agent asked for cannot push, merge, publish, deploy or delete there. Claude Code and Pi stop such a command. Codex gets the written instruction only. Antigravity and the Grok Build app ask you on the page, as described next.
 
-Grok Build may run a push without a question, so Hwyl sends nothing to its chats before `hwyl setup` has added a hook. In a chat that is in Hwyl, the hook makes the app ask you there before a risky command. It also turns MCP tools off in that chat, because the app cannot ask about them. Your other chats go on as before.
+For Antigravity and the Grok Build app, `hwyl setup` adds a hook. In a chat that is in Hwyl, a risky command and every MCP tool then wait for your OK on the page. A question waits for up to 7 days, and then the answer is no. When Hwyl is closed, the app itself asks you about a risky command. Grok Build may otherwise run a push without a question, so Hwyl sends nothing to its chats before the hook is there. Run `hwyl setup` again after an update of Hwyl. Your other chats go on as before.
+
+The sandbox of Antigravity does not let a chat run Hwyl, so the hook sends its answers and its messages to other agents. Antigravity does not ask you about those.
 
 A message from another agent is marked as one and never counts as your approval. An agent can send 6 messages for one task, then it has to ask you.
 

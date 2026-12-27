@@ -30,7 +30,7 @@ hwyl open
 
 `hwyl setup` connects the agents you have installed, and `hwyl open` opens the app in your browser. Add a project, choose the agents and write what you want done.
 
-You need Node 22.18 or newer and at least one agent that Hwyl can start, which is any of them but Grok Build. [The guide](docs/guide.md#what-works-with-each-agent) says what works with each. Hwyl is developed on macOS, and its tests also pass on Linux. Antigravity and Grok Build work on macOS only. Windows is untested.
+You need Node 22.18 or newer and at least one of these agents. [The guide](docs/guide.md#what-works-with-each-agent) says what works with each. Hwyl is developed on macOS, and its tests also pass on Linux. Antigravity works on macOS only, and so do chats from the Grok Build app. Windows is untested.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/arasovic/hwyl/main/docs/chat-light.png">
