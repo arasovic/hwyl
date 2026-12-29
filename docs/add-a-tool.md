@@ -24,6 +24,8 @@ run({ cwd, session, isAside, title, model, effort, instructions, env, ask, onSes
 - `onActivity(text)` says in a few words what the agent does now.
 - `onEvent(message)` takes what the tool reports, for the transcript. Pass whole steps, and leave out the pieces of a text that is still being written.
 
+The website shows every tool in `lib/tools.mjs`. Add yours to `site/agents.js`, with a color in `site/theme.css`. `npm test` says what is missing.
+
 ## An open session joins
 
 A connector runs inside the tool, or next to it. It reads and writes files in `~/.hwyl` (or `$HWYL_HOME`). An id is `<tool>-<session id>`, with a lowercase tool name. This way needs no code in Hwyl.

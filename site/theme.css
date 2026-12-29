@@ -1,0 +1,26 @@
+/* Colors and typefaces of the Hwyl app, copied by hand.
+   The opening waits for the fonts, so they are small: only Latin letters, and Instrument Sans only in its normal width. For each font of the app:
+   woff2_decompress, hb-subset --glyph-names --unicodes=20-7E,A0-FF,2010-2015,2018-201F,2022,2026,2190-2193,20AC,2122 [--variations=wdth=100],
+   woff2_compress. Without the names of the glyphs Chrome draws the letters a little different. */
+@font-face { font-family: "Instrument Sans"; src: url(fonts/instrument-sans.woff2) format("woff2"); font-weight: 400 700; font-display: swap }
+@font-face { font-family: "JetBrains Mono"; src: url(fonts/jetbrains-mono.woff2) format("woff2"); font-weight: 100 800; font-display: swap }
+:root {
+  color-scheme: light dark;
+  --sans: "Instrument Sans", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  /* How wide the headline is in this typeface, in em: on one line, and the longer one of two lines. Another typeface has other numbers. */
+  --headline: 18.79; --headline-half: 9.7;
+  --bg: light-dark(#f5f7f6, #0f1513);
+  --side: light-dark(#e9edeb, #0a0f0d);
+  --bubble: light-dark(#e6ebe8, #18221e);
+  --edge: light-dark(#b0bcb6, #3a4a44);
+  --text: light-dark(#13201c, #dce6e1);
+  --dim: light-dark(#5c6b65, #82948d);
+  --main: light-dark(#13201c, #ffffff);
+  --need: light-dark(#a86100, #f4b740);
+  --on-need: light-dark(#fff, #0f1513);
+}
+/* The color of each agent. A new agent in agents.js needs a line here. */
+.claude { --c: light-dark(#cb4a20, #ff8a65) }
+.codex { --c: light-dark(#2a5be0, #7aa5ff) }
+.pi { --c: light-dark(#0b8359, #4fdba6) }

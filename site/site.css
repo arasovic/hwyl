@@ -1,0 +1,266 @@
+*, ::before, ::after { box-sizing: border-box; margin: 0; padding: 0 }
+/* Sizes are whole pixels, so that nothing blurs or jumps when a movement ends.
+   `--versions` is the way the versions stand next to each other: x is side by side, y is on top of each other. */
+body {
+  --versions: x; --slit: 0 50%; --tile: 46px;
+  --pad: round(max(clamp(20px, 4.45cqw, 64px), (100cqw - 1560px) / 2), 1px);
+  position: relative; container-type: inline-size; overflow-x: clip; background: var(--bg); font: 400 17px/25px var(--sans);
+  -webkit-tap-highlight-color: transparent; /* `press` shows it. */
+}
+ul, ol { list-style: none }
+a { color: inherit; text-decoration: none }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer }
+.light { color-scheme: light }
+.dark { color-scheme: dark }
+
+/* The finished page. While the show plays it is also `showing`. */
+.page {
+  position: relative; display: grid; min-height: 100svh; padding: 0 var(--pad); column-gap: 48px; overflow: clip;
+  /* Header, headline, the line below it, the command, points and chat, footer. What a very high window has too much is empty space around them. */
+  --more: max(0px, 100svh - 1010px);
+  grid-template: round(clamp(56px, 9.34svh, 84px), 1px) round(.4 * var(--more), 1px) auto auto auto minmax(min-content, 1fr) round(.6 * var(--more), 1px) 64px / minmax(0, 1fr) round(clamp(420px, 40.3cqw, 580px), 1px);
+  background: var(--bg); color: var(--text);
+}
+.page > header { grid-area: 1 / 1 / 2 / -1 } h1 { grid-area: 3 / 1 / 4 / -1 } footer { grid-area: 8 / 1 / 9 / -1 }
+.page > header { display: flex; align-items: center; justify-content: space-between }
+.logo { display: flex; align-items: center; gap: 11px; font-weight: 600; font-size: 19px; letter-spacing: -.01em }
+.logo svg { height: 22px }
+.logo path { fill: var(--c) }
+/* Not before the script runs. While the page loads Chrome can fade away what a phone leaves out. */
+nav { display: flex; gap: 28px } .plays nav a { transition: opacity .25s, visibility .25s }
+h1 { font-size: calc((100cqw - 2 * var(--pad)) / var(--headline)); font-weight: 600; letter-spacing: -.035em; line-height: round(1.12em, 1px); white-space: nowrap; margin: round(clamp(8px, 4svh, 44px), 1px) -.05em round(clamp(12px, 2.6svh, 26px), 1px) }
+.gliding h1 span { display: inline-block } :is(h1 span, .install) { transform-origin: left }
+.about { grid-area: 4 / 1; text-wrap: balance; font-size: 18px; line-height: 26px; letter-spacing: -.006em; margin-bottom: 20px; margin-bottom: round(clamp(14px, 3svh, 28px), 1px) }
+
+.points { grid-area: 6 / 1; margin-bottom: 45px; padding-top: round(clamp(20px, 6.4svh, 64px), 1px); font-size: clamp(20px, min(2.55cqw, 4.2svh), 30px); line-height: round(1.2em, 1px); letter-spacing: -.024em; font-weight: 600; --row: round(clamp(4px, .9svh, 8px), 1px) }
+.points li { padding: var(--row) 0; transition: opacity .35s ease-out }
+.showing .points li { opacity: 0 } .showing .points li.past { opacity: .5 } .showing .points li.on { opacity: 1 }
+/* On the finished page each of them plays the show from its own part, a triangle says so. While you point at one, the others step back as they do there.
+   The triangle has its place after the text, but no room of its own: on the smallest phones it is in the margin, and Pi would call that cut off. */
+.points button { display: block; padding: var(--row) 0; margin: calc(-1 * var(--row)) 0; letter-spacing: inherit; text-align: inherit; transform-origin: left } .showing .points button { pointer-events: none }
+.points button::after { content: ""; position: absolute; width: .38em; height: .44em; margin: .4em 0 0 .42em; background: var(--dim); clip-path: polygon(0 0, 100% 50%, 0 100%); opacity: 0; transition: opacity .35s ease-out } .open .points button::after { opacity: 1 }
+.open .points:has(.press) li:not(:has(.press)) { opacity: .5 }
+
+.more { grid-area: 6 / 1; align-self: end; justify-self: start; display: flex; gap: 4px; margin: 0 -10px }
+.more > * { height: 45px; padding: 0 10px; display: grid; align-content: center; font-size: 16px; white-space: nowrap } .again { color: var(--dim) } .showing .real, .back { display: none }
+footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: .25em; font-size: 14px; color: var(--dim) }
+footer p:nth-child(2) { margin-right: auto } .short { display: none }
+
+/* What waits for you is yellow: a question of an agent, and at the end the command. */
+.need, .install::after { border-radius: 16px; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--need) 55%, var(--bg)); background: color-mix(in srgb, var(--need) 8%, var(--bg)) }
+.yes, .install button::before { background: var(--need); color: var(--on-need) }
+.need p, .install p { font-size: 15px; line-height: 24px }
+.need code, .install code { font: 500 15.5px/26px var(--mono); white-space: nowrap }
+
+/* In a narrow window the command is a little smaller, so that it does not touch the first border of the opening. */
+.install { --gap: round(clamp(10px, 8cqw - 64px, 18px), 1px); grid-area: 5 / 1; justify-self: start; position: relative; isolation: isolate; display: grid; grid-template-columns: auto auto; column-gap: var(--gap); align-items: center; height: 74px; padding: 12px 18px 12px var(--gap); margin-bottom: -22px }
+.install code { font-size: clamp(13.5px, 1.42cqw, 15.5px) }
+.install button { grid-area: 1 / 2 / 3; position: relative; isolation: isolate; height: 38px; min-width: 69px; padding: 0 8px 1px; border-radius: 9px; background: var(--main); color: var(--bg); font-size: 15px; font-weight: 600 }
+.install::before, .install::after, .install button::before { content: ""; position: absolute; z-index: -1; inset: 0; transition: opacity .35s ease-out }
+.install button::before { border-radius: inherit }
+.install::before { opacity: 0; inset: 0 11px auto 0; height: 52px; border-radius: 13px; box-shadow: inset 0 0 0 1px var(--edge) }
+.showing .install { height: 52px; padding: 7px 7px 7px var(--gap); margin: 0 } .showing .install p { display: none } .showing .install button { grid-area: 1 / 2 }
+.showing .install::before { opacity: 1; right: 0 } .showing .install::after, .showing .install button::before { opacity: 0 }
+
+.need { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 18px; margin-left: calc(var(--tile) + 12px); padding: 12px 16px 12px 20px }
+.need div { grid-area: 1 / 2 / 3; display: flex; gap: 10px }
+.need button { height: 42px; padding: 0 22px; border-radius: 10px; font-weight: 600; font-size: 16px }
+.need .no { box-shadow: inset 0 0 0 1.5px var(--edge) }
+@container chat (max-width: 500px) { .need { grid-template-columns: 1fr; padding-bottom: 16px } .need div { grid-area: 3 / 1; margin-top: 12px } .need button { flex: 1 } }
+.press { transform: scale(.95); filter: brightness(.86) }
+
+/* What you can ask on the finished page, below the chat. They look like messages of yours that are not sent yet. */
+.open { --ask: 61px }
+.questions { grid-area: 6 / 2; align-self: end; justify-self: end; display: none; gap: 8px } .open .questions { display: flex }
+.questions button { position: relative; height: 45px; padding: 0 16px 1px; border-radius: 16px 16px 5px 16px; box-shadow: inset 0 0 0 1px var(--edge); font-size: 16px; font-weight: 600; letter-spacing: -.008em; white-space: nowrap }
+.questions button::before { content: ""; position: absolute; inset: -5px 0 }
+.questions [aria-disabled] { color: var(--dim); pointer-events: none } .questions .press { background: var(--main); color: var(--bg); filter: none }
+/* Only one thing at a time waits for you. */
+.open:has(> .messages > .need) .install::after, .open:has(> .messages > .need) .install button::before { opacity: 0 }
+.open:has(> .messages > .need) .install::before { opacity: 1; inset: 0; height: auto; border-radius: 16px }
+
+/* The chat hangs at the bottom of its place. What does not fit is `gone`, it lies above that place. */
+.messages { position: relative; grid-area: 4 / 2 / 7 / 3; margin-bottom: var(--ask, 0); contain: size; container: chat / size; display: flex; flex-direction: column; justify-content: end; gap: 14px }
+.message { display: grid; grid-template-columns: var(--tile) auto; column-gap: 12px; justify-content: start }
+.gone { opacity: 0; pointer-events: none }
+.who { grid-column: 2; font-size: 13.5px; line-height: 18px; margin: 0 0 4px 2px; color: var(--dim) }
+.who b { font-weight: 600; color: var(--text) }
+.tile { width: var(--tile); height: var(--tile); border-radius: 13px; display: grid; place-items: center; background: color-mix(in srgb, var(--c) 15%, var(--bg)) }
+.mark { width: 19px; height: 19px; fill: var(--c); overflow: visible }
+.text { min-height: var(--tile); padding: 11px 18px 10px; border-radius: 5px 16px 16px 16px; background: var(--bubble); text-wrap-style: balance }
+.text code { display: block; font: 500 15px/25px var(--mono); white-space: nowrap }
+/* On the shortest phones there is only room for the commands. */
+@container chat (max-height: 110px) { .text span { display: none } }
+.you { position: relative; display: grid; grid-template-columns: auto; justify-items: end; justify-content: end }
+.you .who { grid-column: 1; margin: 0 2px 4px 0; display: flex; align-items: center; gap: 6px }
+.you .who .mark { width: 11px; height: 11px }
+.you .text { background: var(--main); color: var(--bg); font-weight: 600; letter-spacing: -.008em; border-radius: 16px 16px 5px 16px }
+.note { position: relative; margin-left: calc(var(--tile) + 14px); font-size: 15px; line-height: 24px; color: var(--dim) }
+.note code { font: 500 14px var(--mono) } .note .need { position: absolute; inset: 0 0 auto calc(-14px - var(--tile)) }
+
+/* The opening: every agent alone in a window of its own. They lie on "Skip", so a click has to go through them. */
+.windows { grid-area: 6 / 1 / -1 / -1; margin: 0 calc(-1 * var(--pad)); display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min-content, 1fr); pointer-events: none }
+.window { display: flex; flex-direction: column; padding: 0 round(clamp(14px, 15cqw - 120px, 34px), 1px) 64px; white-space: nowrap }
+.window > :first-child { margin-bottom: 14px }
+/* The empty space around a chat is shared out, a little more of it below than above. */
+.window::before, .window::after { content: ""; flex: 5; max-height: 190px } .window::after { flex: 7; max-height: none }
+.window:first-child { padding-left: var(--pad) } .window:last-child { padding-right: var(--pad) }
+.waiting { opacity: 0 }
+.joining > .text { visibility: hidden }
+.joining > .you { position: absolute; top: 0; right: 0 }
+
+/* The other versions lie on top of the page. They cannot be touched, so what happens to a real button is a class. */
+.versions { position: absolute; inset: 0; overflow: clip; pointer-events: none }
+/* Only while something moves, see `lift` in show.js. */
+.showing, .moving .page { will-change: transform }
+.copy { position: absolute; inset: 0 }
+@media (hover: hover) { .open .points:has(.hover) li:not(:has(.hover)) { opacity: .5 } .points .hover::after { background: var(--text) } .again.hover { color: var(--text) } .questions .hover:not(.press) { background: var(--bubble) } :is(a, .back).hover { text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 1px } }
+.focus, :is(.pull, .app button):focus-visible { outline: 2px solid var(--text); outline-offset: 2px } :is(a, .again, .back).focus { border-radius: 4px }
+
+/* Pi has only the drawing, in its own color. Its thin lines are the ones the page is built on:
+   below the header, above the footer, and the two that the letters of the headline stand between. */
+.draft { --ink: color-mix(in srgb, var(--c) 92%, var(--side)); --thin: color-mix(in srgb, var(--c) 26%, var(--side)); --fill: color-mix(in srgb, var(--c) 6%, var(--side)); background: var(--side) }
+.draft h1 { color: color-mix(in srgb, var(--c) 13%, var(--side)); -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill }
+.draft :is(header, h1, footer) { position: relative; isolation: isolate }
+.draft :is(header, h1, footer)::after { content: ""; position: absolute; z-index: -1; inset: 0 calc(-1 * var(--pad)) }
+.draft header::after { border-bottom: 1px solid var(--thin) } .draft footer::after { border-top: 1px solid var(--thin) }
+.draft h1::after { top: calc(.5lh - .155em - 1px); bottom: calc(.5lh - .36em - 1px); border: solid var(--thin); border-width: 1px 0 }
+.draft :is(.text, .tile) { background: var(--fill); box-shadow: inset 0 0 0 1px var(--ink) }
+.draft .you .text { color: var(--text) }
+.draft :is(.mark, .logo path) { fill: none; stroke: var(--ink); stroke-width: 6 }
+.draft .install button { background: none; box-shadow: inset 0 0 0 1px var(--ink); color: var(--dim) }
+
+/* Pi measures the window: two lines from edge to edge, with their length on them. Where the strip lies on the finished page there is no room for one. */
+.measure { --at: 14px; --x: var(--at); --y: var(--at); position: absolute; inset: 0 0 auto; height: 100dvh; overflow: clip; pointer-events: none; color: var(--c); font: 500 13px/18px var(--mono) }
+.measure > * { position: absolute; background: currentColor }
+:root:has(.pull.first) .measure { --x: calc(100% - var(--at) - 1px) }
+.measure i:nth-of-type(1) { left: 0; right: 0; top: var(--y); height: 1px }
+.measure i:nth-of-type(2) { top: 0; bottom: 0; left: var(--x); width: 1px }
+.measure span { background: var(--bg); padding: 0 8px; color: color-mix(in srgb, var(--c) 94%, var(--text)) }
+.measure span:nth-of-type(1) { top: var(--y); left: 50%; translate: -50% calc(-50% + .5px) }
+.measure span:nth-of-type(2) { left: var(--x); top: 50%; translate: calc(-50% + .5px) -50%; rotate: -90deg }
+
+/* The strip of the other version, and the handle that pulls it over the page. */
+.pull { position: absolute; top: 74%; width: clamp(18px, var(--pad) - 18px, 34px); height: 56px; display: grid; place-items: center; background: var(--bg); color: var(--text); pointer-events: auto; touch-action: none; cursor: grab }
+.pull:active { cursor: grabbing }
+.pull::before { content: ""; position: absolute; inset: -8px -4px }
+.pull .mark { width: 16px; height: 16px }
+.pull.first { left: round(min(16px, var(--pad) / 3), 1px); border-radius: 0 14px 14px 0 } .pull.last { right: round(min(16px, var(--pad) / 3), 1px); border-radius: 14px 0 0 14px }
+
+/* One column: the versions lie on top of each other. */
+@media (max-width: 899px) and (min-height: 531px), (max-width: 639px) {
+  body { --versions: y; --slit: 50% 0 }
+  .page { grid-template: 60px 0 auto auto auto auto minmax(calc(150px + var(--ask, 0px)), 1fr) auto 48px / minmax(0, 1fr) }
+  h1 { font-size: clamp(34px, 9.9cqw, 60px); line-height: round(1.08em, 1px); white-space: normal; text-wrap: balance; margin-top: 8px; margin-bottom: 14px }
+  .about { font-size: 17px; line-height: 25px; margin-bottom: 16px }
+  .install { margin: 0; column-gap: 14px; padding: 12px 14px 12px 16px } .install::before { right: 7px }
+  .showing .install { padding-left: 16px } .install code { font-size: min(15.5px, 4.55cqw) }
+  .points { margin-bottom: 0; padding-top: 20px; font-size: min(22px, 6.2cqw); --row: 5px }
+  .showing .points li:not(.on) { display: none }
+  .messages { grid-area: 7 / 1; gap: 12px }
+  .open { --ask: 54px } .questions { grid-area: 7 / 1; gap: round(min(8px, 1.4cqw), 1px) } .questions button { height: 42px; padding: 0 min(16px, 2.5cqw) 1px; font-size: min(16px, 3.55cqw) }
+  /* There is no room for the sentences and a talk. When you ask something the chat takes their place. `--seen` tells show.js what fades then.
+     That takes .2 s, but show.js can hear of a new window one long frame later. So the parts stay for .4 s, and the chat lies over them. */
+  .asking .points { --seen: 0; visibility: hidden; transition: visibility .4s } .asking .points button { opacity: 0 } .asking .messages { grid-row: 6 / 8 }
+  footer { padding: 10px 0 4px; font-size: clamp(13px, 3.68cqw, 14px); line-height: 20px } .showing footer { display: none }
+  .more { grid-area: 9 / 1; align-self: center } .more > * { height: 44px }
+  .windows { grid-auto-flow: row; grid-auto-rows: 1fr; grid-auto-columns: auto; padding-bottom: 48px }
+  .window, .window:first-child, .window:last-child { padding: 0 var(--pad); justify-content: center }
+  .window::before, .window::after { display: none } .window > :first-child { margin-bottom: 2px }
+  .window .you .who { display: none }
+  .measure { --at: 10px } :root:has(.pull.first) .measure { --x: var(--at); --y: 58px }
+  .pull { top: auto; width: 48px; height: 30px }
+  .pull.first { top: 8px; left: calc(50% - 53px); border-radius: 0 0 14px 14px } .pull.last { right: var(--pad); bottom: 8px; border-radius: 14px 14px 0 0 }
+}
+/* A short phone: a headline of two lines from margin to margin, and less space everywhere. */
+@media (max-width: 899px) and (min-height: 531px) and (max-height: 790px), (max-width: 639px) and (max-height: 790px) {
+  body { --tile: 40px }
+  .page { grid-template-rows: 48px 0 auto auto auto auto minmax(calc(90px + var(--ask, 0px)), 1fr) auto 44px } .open { --ask: 46px } .questions button { height: 36px }
+  h1 { font-size: min((100cqw - 2 * var(--pad)) / var(--headline-half), max(6.2svh, 30px)); margin-top: 2px; margin-bottom: 8px }
+  .about { font-size: min(17px, 4.5cqw); line-height: 22px; margin-bottom: 12px }
+  .showing .install { height: 46px; padding-block: 4px; padding-right: 4px } .install::before { height: 46px; right: 10px }
+  .points { padding-top: 12px; --row: 4px }
+  .text { padding: 8px 16px 7px } .tile { border-radius: 12px }
+  .messages { gap: 10px } .who { margin-bottom: 3px } footer { padding: 8px 0 } :root:has(.pull.first) .measure { --y: 45px }
+  .windows { padding-bottom: 44px } .window > :first-child { margin-bottom: 8px } .window .who { display: none }
+}
+/* A phone on its side, or a page that is zoomed in. */
+@media (min-width: 640px) and (max-height: 530px) {
+  body { --tile: 40px; font-size: 16px; line-height: 24px }
+  .page { grid-template: 48px 0 auto auto auto minmax(min-content, 1fr) 0 36px / minmax(290px, 1fr) minmax(0, 396px); column-gap: 28px }
+  h1 { margin-top: 4px; margin-bottom: 6px }
+  .about { font-size: min(16px, 1.9cqw); line-height: 22px; margin-bottom: 10px }
+  .install { --gap: 18px; margin: 0 } .install code { font-size: 14.5px } .showing .install { height: 46px; padding-block: 4px; padding-right: 4px } .install::before { height: 46px; right: 14px }
+  .points { margin-bottom: 34px; padding-top: 10px; font-size: 18px; --row: 2px } .showing .points li.past { opacity: .62 } .more > * { height: 34px }
+  .text { padding: 8px 16px 8px } .tile { border-radius: 12px }
+  .measure { --at: 10px } footer { font-size: 13px; line-height: 18px }
+  .open { --ask: 44px } .questions button { height: 34px; font-size: 15px }
+  .messages { gap: 10px } .who { margin-bottom: 3px } .need { padding-block: 9px 12px } .need div { margin-top: 8px } .need button { height: 38px }
+  .window { padding-bottom: 36px } .window > :first-child { margin-bottom: 8px } .window .you .who { display: none }
+}
+/* A phone. What is on GitHub too is not there, nor "Watch it again", because the first sentence does that. The command stays the one line that it is in the show,
+   and in a low window there is less `--air`. The chat has room for one message, or for two short ones.
+   When you ask something the talk takes the page, until you go back. */
+@media (max-width: 639px) {
+  body { --air: round(down, clamp(0px, (100svh - 564px) / 4, 12px), 6px) }
+  nav a:first-child { opacity: 0; visibility: hidden }
+  h1 { margin-top: calc(2px + var(--air) / 2); margin-bottom: calc(4px + var(--air) / 3) } .about { margin-bottom: calc(6px + 5 * var(--air) / 6) }
+  .install, .showing .install { width: min(100%, 380px); height: 48px; padding: 5px 5px 5px 16px; grid-template-columns: 1fr auto } .install p { display: none } .install button { grid-area: 1 / 2 }
+  .install::before, .install::after { inset: 0; height: auto; border-radius: 13px }
+  .points { padding-top: calc(12px + var(--air)); --row: calc(2px + var(--air) / 6) }
+  .open:not(.asking) .messages { align-self: end; height: min(100% - var(--ask), max(150px, 100svh - 800px)) }
+  footer { padding: calc(4px + var(--air) / 3) 0 } footer p:nth-child(3), .plays footer p { display: none } .plays .short { display: block }
+  .more { display: grid } .more > * { grid-area: 1 / 1; justify-self: start } .open .again { display: none } .back { display: grid }
+  .asking :is(h1, .about, .install, .points) { --seen: 0; visibility: hidden; transition: visibility .4s } .asking :is(h1 span, .about, .install, .points button) { opacity: 0 }
+  .open :is(.real, .back) { transition: opacity .25s .12s, visibility .25s .12s }
+  .asking .real, .page:not(.asking) .back { opacity: 0; visibility: hidden; transition: opacity .15s linear, visibility .15s }
+  /* In a window that gets narrow in a talk "See the real app" is still going. */
+  @starting-style { .asking .back { opacity: 0 } }
+  .asking .messages { grid-row: 2 / 8 }
+}
+@media (max-width: 639px) and (max-height: 790px) { .open .messages { gap: 8px } }
+/* The smallest phones: every line of the argument stays one line. */
+@media (max-width: 350px) {
+  body { --tile: 36px; font-size: 16px } .message { column-gap: 10px } .text { padding-inline: 14px }
+  footer { font-size: 12.5px }
+}
+
+/* The real app, a picture as large as it fits, but never larger than the app itself. Below it is one line, a moment later.
+   It is closed to a slit between two borders until it is `wide`, and again when it is `going`. */
+.app { --around: clamp(10px, min(2.5vw, 3svh), 24px); --w: min(100vw - 2 * var(--around), (100svh - 3 * var(--around) - var(--tile)) * 1.6, 1440px); width: 100%; height: 100%; max-width: none; max-height: none; padding: 0 calc((100vw - var(--w)) / 2); border: 0; background: var(--bg); color: var(--text); clip-path: inset(var(--slit)) }
+.app[open] { display: flex; flex-wrap: wrap; align-content: safe center; align-items: center; justify-content: space-between; gap: var(--around) }
+.app.wide { clip-path: inset(0); transition: clip-path .8s cubic-bezier(.62, 0, .12, 1) } .app.going { transition: clip-path .5s cubic-bezier(.62, 0, .12, 1) }
+.app::backdrop { background: color-mix(in srgb, var(--bg) 70%, transparent); animation: come .3s ease-out } .app.going::backdrop { opacity: 0; transition: opacity .5s ease-in }
+.app img { width: 100%; height: auto; border-radius: 14px; box-shadow: 0 0 0 1px var(--edge) } :is(.light .app, .page.light) .for-dark, :is(.dark .app, .page.dark) .for-light { display: none }
+.wide li { animation: come .26s ease-out 1.1s backwards } .app .who { display: none } .app .text span { white-space: nowrap }
+.app button { height: 42px; margin-left: auto; padding: 0 18px; border-radius: 10px; box-shadow: inset 0 0 0 1.5px var(--edge); font-size: 16px; font-weight: 600 }
+@media (max-width: 480px) { .app ol { width: min-content } }
+/* A phone on its side: the picture is as high as the window, and there is only room for the button next to it. */
+@media (max-height: 530px) and (orientation: landscape) {
+  .app[open] { display: grid; grid-template-columns: minmax(0, calc((100svh - 2 * var(--around)) * 1.6)) auto; justify-content: center; padding: 0 var(--around) }
+  .app ol { display: none } .app button { align-self: end }
+}
+@media (prefers-reduced-motion: reduce) { .app.wide, .app.going { transition: none } }
+@keyframes come { from { opacity: 0 } }
+html:has(.app[open]) { overflow: hidden }
+
+.still *, .still ::before, .still ::after { transition: none !important }
+
+/* `plays` says that the script runs and that the browser is new enough for the show. Without it the finished page stands there alone.
+   What would not answer is not shown, and there are no agents who follow a script. */
+html:not(.plays) :is(.again, .messages, .questions, .install button, .scripted) { display: none }
+html:not(.plays) .install { grid-template-columns: auto }
+/* What such a browser cannot work out for itself. */
+@supports not (width: round(1px, 1px)) { body { --pad: max(clamp(20px, 4.45cqw, 64px), (100cqw - 1560px) / 2); --air: 12px } .install { --gap: 18px } h1, .points { line-height: 1.15 } .points { --row: 6px } }
+@supports not (color: light-dark(red, red)) { .logo path { fill: currentColor } }
+
+/* Colors that the visitor has set for every page take the backgrounds away, and a button without one looks like text. */
+@media (forced-colors: active) { :is(.install, .need, .questions, .app) button { border: 1px solid } .points :is(button, .hover)::after { background: ButtonText } .measure i { background: CanvasText } }
+
+/* The script and the fonts can come late. The finished page is not seen before the opening then, but it waits for 3 s at most. show.js asks for the same CSS. */
+@media (scripting: enabled) { @supports (color: light-dark(red, red)) and (width: round(1px, 1px)) { html:not(.plays) .page { animation: unseen 3s } } }
+@keyframes unseen { from, to { visibility: hidden } }
+body::before {
+  content: "Safari draws nothing at all while a font is on its way, unless the page has 200 letters in a font that is already there. These are the letters. Nobody sees them, but without them the page would stay empty for as long as the fonts are late, and not for 3 s at most." / "";
+  font-family: serif; position: absolute; width: 0; height: 0; overflow: hidden;
+}

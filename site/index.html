@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hwyl: one chat for you and all your coding agents</title>
+<meta name="description" content="Hwyl is a local app that brings Claude Code, Codex and Pi into one chat about your project.">
+<link rel="canonical" href="https://hwyl.dev/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Hwyl">
+<meta property="og:title" content="Hwyl: one chat for you and all your coding agents">
+<meta property="og:description" content="Hwyl is a local app that brings Claude Code, Codex and Pi into one chat about your project.">
+<meta property="og:url" content="https://hwyl.dev/">
+<meta property="og:image" content="https://hwyl.dev/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="The Hwyl logo next to a chat. Three agents fix a bug together, then one of them asks before it pushes.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg">
+<link rel="preload" href="fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="site.css">
+<script type="module" src="show.js"></script>
+<link rel="modulepreload" href="agents.js">
+<link rel="modulepreload" href="story.js">
+<!-- The finished page. It stands without the script. show.js plays how it came to be, and then answers the visitor. -->
+<main class="page" id="page">
+  <header>
+    <a class="logo" href="/"><svg viewBox="14 10 72 80" aria-hidden="true"><path class="claude" d="M14 10H34V32H62V46H34V90H14Z"/><path class="codex" d="M86 90H66V68H38V54H66V10H86Z"/></svg>Hwyl</a>
+    <nav><a href="https://github.com/arasovic/hwyl/blob/main/docs/guide.md">Guide</a><a href="https://github.com/arasovic/hwyl">GitHub</a></nav>
+  </header>
+  <div class="more"><button type="button" class="again">Watch it again</button><a class="real" href="chat-dark.png">See the real app</a></div>
+  <h1>One chat for you and all your coding agents.</h1>
+  <p class="about">A local app for Claude Code, Codex and Pi.</p>
+  <div class="install"><p>Your turn</p><code translate="no">npm install -g hwyl</code><button type="button">Copy</button></div>
+  <ul class="points">
+    <li>You write once.</li>
+    <li>They talk to each other.</li>
+    <li>They check each other’s work.</li>
+    <li>They ask you before they push.</li>
+  </ul>
+  <ol class="messages" aria-label="Chat"></ol>
+  <footer><p class="scripted">The agents on this page follow a script.</p><p>Hwyl is not affiliated with the makers of these agents.</p><p>MIT license</p><p class="short">Scripted agents. Not affiliated with their makers.</p></footer>
+</main>
+<!-- The pictures of the README. Without the script "See the real app" is a link to one of them. -->
+<dialog class="app" aria-label="The real app">
+  <img class="for-light" src="chat-light.png" width="2880" height="1800" loading="lazy" alt="A chat with Claude, Codex and Pi. On the right Codex waits for an OK to push.">
+  <img class="for-dark" src="chat-dark.png" width="2880" height="1800" loading="lazy" alt="A chat with Claude, Codex and Pi. On the right Codex waits for an OK to push.">
+  <button type="button">Close</button>
+</dialog>
+</html>

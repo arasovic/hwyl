@@ -10,6 +10,7 @@ A local chat for a user and their coding agents. Node only, no dependencies, no 
 - `lib/server.mjs` serves the page and its API. `lib/aside.mjs` runs side chats.
 - `lib/risky.mjs` knows what needs an OK, `lib/reading.mjs` what a side chat may run.
 - `page/` is the page, plain JavaScript and CSS as the browser gets it.
+- `site/` is the website, hwyl.dev. Its colors and fonts are copies and it loads nothing from `page/`, so that a change to the app cannot break it.
 - `connectors/` has one folder for each tool, see [docs/add-a-tool.md](docs/add-a-tool.md).
 
 ## Take care

@@ -35,6 +35,9 @@ A change in `page/` shows when you reload the page. A change in `lib/` or `conne
 | `connectors/claude` | `claude plugin test connectors/claude` and `./typecheck.sh` |
 | `connectors/claude-card` | `claude plugin test connectors/claude-card` and `./typecheck.sh` |
 | `page/` | look at it in a browser, in light and in dark, and add a picture to the pull request |
+| `site/` | look at the whole show in a browser, in light and in dark, in a wide and in a narrow window |
+
+`python3 -m http.server 4173 --directory site` serves the site on `http://localhost:4173`. The show plays by itself on the first visit, and later with "Watch it again", or with the first sentence in a narrow window. `?at=open`, `talk`, `test`, `ask` or `end` stops it at that moment.
 
 The Claude Code checks need Claude Code. CI runs all of them, on Linux, and `npm test` also on macOS.
 
