@@ -88,7 +88,9 @@ test('links to the repository go to files and headings that exist', () => {
 })
 
 test('every file that the site names is in it, with the license of each font', () => {
-  const missing = [...files.flatMap(loads), ...all(html, /content="(https:\/\/hwyl\.dev\/[^"]*)"/g)].filter(name => !existsSync(join(repo, 'site', new URL(name, HOME).pathname)))
+  const links = files.flatMap(file => all(read('site', file), /<a\s[^>]*?href="(?!https:|mailto:)([^"]+)"/g))
+  assert.ok(links.includes('privacy.html'))
+  const missing = [...files.flatMap(loads), ...links, ...all(html, /content="(https:\/\/hwyl\.dev\/[^"]*)"/g)].filter(name => !existsSync(join(repo, 'site', new URL(name, HOME).pathname)))
   assert.deepEqual(missing, [])
   const fonts = readdirSync(join(repo, 'site', 'fonts'))
   assert.deepEqual(fonts.filter(font => font.endsWith('.woff2') && !fonts.includes(font.replace('.woff2', '-OFL.txt'))), [])
@@ -114,6 +116,7 @@ test('a browser can read every script of the site', () => {
 })
 
 test('the site runs under a strict content security policy and asks no other site for anything', () => {
+  assert.match(read('site', '_headers'), /^ {2}Content-Security-Policy: default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'$/m)
   for (const file of files) {
     assert.deepEqual(all(read('site', file), /(<script(?![^>]*\ssrc=)|<style\b|(?<![\w-])(?:style|on[a-z]+)=["'].*)/g), [], file)
     assert.deepEqual(loads(file).filter(name => new URL(name, HOME).origin !== new URL(HOME).origin), [], file)

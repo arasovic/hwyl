@@ -1,0 +1,4 @@
+# Cloudflare sends these with every file. The page needs nothing from anywhere else, so nothing else may run on it.
+/*
+  Content-Security-Policy: default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff

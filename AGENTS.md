@@ -19,3 +19,4 @@ A local chat for a user and their coding agents. Node only, no dependencies, no 
 - Do not run `hwyl setup` unless the user asks. It changes their Claude Code, Codex and Pi.
 - Do not start real agents to test something. They use the user's limits. The tests have fakes.
 - A tag that starts with `v` publishes to npm. Never push one unless the user asks for a release.
+- `wrangler deploy` publishes the website. Never run it unless the user asks.

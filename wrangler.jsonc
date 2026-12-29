@@ -1,0 +1,7 @@
+{
+  // The website, hwyl.dev. It is only files, so there is no script and no build. docs/releasing.md says how to publish it.
+  "name": "hwyl-site",
+  "compatibility_date": "2026-09-28",
+  "routes": [{ "pattern": "hwyl.dev", "custom_domain": true }],
+  "assets": { "directory": "site" }
+}

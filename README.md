@@ -4,7 +4,7 @@
 [![npm](https://img.shields.io/npm/v/hwyl)](https://www.npmjs.com/package/hwyl)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**One chat for you and all your coding agents.**
+**One chat for you and all your coding agents.** See it at work on [hwyl.dev](https://hwyl.dev).
 
 Hwyl is a local app that brings Claude Code, Codex and Pi into one chat about your project. You write a task once. The agents work on it together, ask each other questions and review each other's changes. You follow all of it in one window.
 
