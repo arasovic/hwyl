@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { exchange } from '../../lib/exchange.mjs'
 import { cleanEnv } from '../../lib/marks.mjs'
 import { isReading } from '../../lib/reading.mjs'
-import { isRisky } from '../../lib/risky.mjs'
+import { isRisky, whereOf } from '../../lib/risky.mjs'
 import { codex, START } from './codex.mjs'
 import { MARK } from './hook.mjs'
 
@@ -117,13 +117,13 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   }
 
   const answers = {
-    'item/commandExecution/requestApproval': async ({ command, commandActions, reason, networkApprovalContext }) => {
+    'item/commandExecution/requestApproval': async ({ command, cwd: folder, commandActions, reason, networkApprovalContext }) => {
       const script = command ? unwrap(command) : undefined
       if (isAside) return { decision: !networkApprovalContext && script && isReading(script) ? 'accept' : 'decline' }
       const texts = [command, script, ...(commandActions ?? []).map(action => action.command)]
       if (command && !networkApprovalContext && !texts.some(text => text && isRisky(text))) return { decision: 'accept' }
       const detail = [networkApprovalContext && 'Network access to ' + networkApprovalContext.host, script || reason].filter(Boolean).join('\n')
-      const yes = await allowed({ command: script, title: networkApprovalContext ? 'Codex wants to use the network' : 'Codex wants to run a command', detail })
+      const yes = await allowed({ command: script, title: networkApprovalContext ? 'Codex wants to use the network' : 'Codex wants to run a command' + whereOf(folder, cwd), detail })
       return { decision: yes ? 'accept' : 'decline' }
     },
     'item/fileChange/requestApproval': () => ({ decision: isAside ? 'decline' : 'accept' }),

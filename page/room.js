@@ -8,9 +8,6 @@ const SLOW_MS = 120_000
 // An answer of more rows is folded. The user's own text of more rows is no headline.
 const LONG_ROWS = 24
 const HEADLINE_ROWS = 3
-// What a card shows of a command before it scrolls.
-const CARD_ROWS = 8
-const CARD_CHARS = 34
 const USER = 'user'
 
 // This close to the end, the page goes on with what comes.
@@ -301,8 +298,11 @@ function askCard(ask) {
   const settle = choice => attempt(() => api('POST', 'asks', { id: ask.id, choice }))
   const title = ask.title.startsWith(label) ? nameOf(id) + ask.title.slice(label.length) : `${nameOf(id)}: ${ask.title}`
   const buttons = make('div', {}, button('Allow', () => settle('yes'), { className: 'main' }), button('No', () => settle('no')))
-  const isLong = (ask.detail ?? '').split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / CARD_CHARS)), 0) > CARD_ROWS
-  return needCard(id, title, ask.detail && make('pre', { textContent: ask.detail, tabIndex: 0 }), isLong && make('p', { textContent: 'This is long. Scroll to the end before you allow it.' }), buttons, ask.tool && button('Always allow here', () => settle('always'), { className: 'more' }))
+  const detail = make('pre', { textContent: ask.detail, tabIndex: 0, hidden: !ask.detail })
+  const hint = make('p', { textContent: 'This is long. Scroll to the end before you allow it.', hidden: true })
+  // Only the browser knows how many rows a text takes, and that changes with the window.
+  new ResizeObserver(() => (hint.hidden = detail.scrollHeight <= detail.clientHeight)).observe(detail)
+  return needCard(id, title, detail, hint, buttons, ask.tool && button('Always allow here', () => settle('always'), { className: 'more' }))
 }
 
 function questionCard(message) {
@@ -318,7 +318,12 @@ function drawNeeds() {
   const questions = questionsHere()
   // The others go on working meanwhile. That must not swap a button under the pointer.
   const now = JSON.stringify([asks, questions, teamHere().map(({ id }) => nameOf(id))])
-  if (now !== needed) at('asks').replaceChildren(...asks.map(askCard), ...questions.map(questionCard))
+  if (now !== needed) {
+    const read = new Map([...at('asks').querySelectorAll('pre')].map(pre => [pre.textContent, pre.scrollTop]))
+    at('asks').replaceChildren(...asks.map(askCard), ...questions.map(questionCard))
+    // Nor may it move a long text that the user reads.
+    for (const pre of at('asks').querySelectorAll('pre')) pre.scrollTop = read.get(pre.textContent) ?? 0
+  }
   needed = now
   at('needs').hidden = !asks.length && !questions.length
   for (const [id, row] of drawn) row.querySelector('.question')?.classList.toggle('open', questions.some(message => message.id === id))

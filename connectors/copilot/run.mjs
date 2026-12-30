@@ -4,13 +4,12 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
 import { isReading, ONLY_READ } from '../../lib/reading.mjs'
-import { isRisky } from '../../lib/risky.mjs'
+import { detailOf, isRisky } from '../../lib/risky.mjs'
 import { cliPath, home, setupOf, start } from './copilot.mjs'
 
 const LIMIT_MS = 30_000
 const CLOSE_MS = 3000
 const ACTIVITY_CHARS = 40
-const DETAIL_CHARS = 2000
 const TRACED = /^(assistant\.message|tool\.execution_(start|complete)|permission\.(requested|completed)|subagent\.\w+|abort|session\.(error|idle))$/
 const NO_HOOKS = 'this Copilot does not run hooks, so Hwyl could not ask you before a push. Update Copilot.'
 const SHELLS = new Set(['bash', 'powershell'])
@@ -147,7 +146,7 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     // A rule wants a person each time. Without a tool the page offers no "always".
     const question = isRiskyCommand
       ? { command, title, detail: command }
-      : { tool: isRule ? undefined : isEscape ? 'sandbox' : tool, title, detail: (isText ? command : JSON.stringify(toolArgs ?? args ?? rest)).slice(0, DETAIL_CHARS) }
+      : { tool: isRule ? undefined : isEscape ? 'sandbox' : tool, title, detail: detailOf(isText ? command : JSON.stringify(toolArgs ?? args ?? rest)) }
     try {
       return (await ask(question)) === true
     } catch {

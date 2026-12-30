@@ -86,7 +86,7 @@ test('while no browser shows the page, Pi asks before a message to another agent
   t.after(() => pi.hwyl('off'))
   for (const verb of ['off', '']) {
     await pi.hwyl(verb)
-    for (const command of [TELL, 'cd /tmp && ' + TELL]) {
+    for (const command of [TELL, 'cd /tmp && ' + TELL, "echo '\x1b[8m'\n" + TELL]) {
       pi.user.asked.length = 0
       pi.user.yes = false
       assert.equal((await pi.run(command)).block, true)
@@ -95,12 +95,23 @@ test('while no browser shows the page, Pi asks before a message to another agent
       const [[title, text, options], again] = pi.user.asked
       assert.equal(title, 'Send this message to another agent?')
       assert.match(text, /^No browser shows Hwyl's page/)
-      assert.ok(text.endsWith(command.split('\n')[0]))
+      // All of it, also when a control character would hide the rest.
+      assert.ok(text.endsWith('\n\n' + command.replace('\x1b', ' ')), text)
       // When the turn is stopped, the question goes too.
       assert.equal(options.signal, pi.ctx.signal)
       assert.equal(pi.user.asked.length, 2)
       assert.ok(again)
     }
+  }
+  // Pi cuts off a question that is higher than the window, and the "Yes" and the "No" with it. So a long message is not all there,
+  // and the question says so.
+  for (const long of [Array.from({ length: 60 }, (_, i) => 'Line ' + i).join('\n'), 'word '.repeat(600)]) {
+    const command = TELL.replace('Please change it', long)
+    pi.user.asked.length = 0
+    await pi.run(command)
+    const [, start, rest] = /^.+\n\n([^]+)\n\n(\d+) more characters are not shown here\.$/.exec(pi.user.asked[0][1])
+    assert.ok(command.startsWith(start) && start.length <= 300 && start.split('\n').length <= 5, start)
+    assert.equal(start.length + Number(rest), command.length)
   }
   pi.user.asked.length = 0
   for (const command of ['ls', TELL.replace('tell --to claude', 'reply 1-ab')]) assert.equal(await pi.run(command), undefined)

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, afterEach, mock, test } from 'node:test'
@@ -293,15 +293,20 @@ test('risky commands and tools with unknown effects are asked, answered yes and 
     const result = yes ? 'ran' : REFUSED
     assert.equal(await shell(runner, 'ls && git push'), result)
     assert.equal(await shell(runner, 'git checkout .', { run_in_background: true }), result)
-    assert.equal(await use(runner, 'plugin_manager', { action: 'x' }), result)
+    const action = 'a long letter '.repeat(300)
+    assert.equal(await use(runner, 'plugin_manager', { action }), result)
     assert.equal(await use(runner, 'terminal_send', { text: 'git push' }), result)
     assert.equal(await use(runner, 'run_code', { code: 'return 1' }), result)
     assert.deepEqual(runner.seen.questions.map(({ command, tool }) => command ?? tool), ['ls && git push', 'git checkout .', 'plugin_manager', 'git push', 'run_code'])
-    assert.equal(runner.seen.questions[2].detail, '{"action":"x"}')
+    assert.equal(runner.seen.questions[2].detail, JSON.stringify({ action }))
     assert.equal(await shell(runner, 'pnpm test'), 'ran')
     assert.equal(await use(runner, 'write', { file_path: '/x' }), 'ran')
     assert.equal(await use(runner, 'read', { file_path: '/x' }), 'ran')
     assert.equal(await shell(runner, 'git push', {}, 'deny'), result)
+    // It names the folder of a command itself, so the question does too.
+    runner.seen.questions.splice(0)
+    for (const workdir of [realpathSync(root), '/x', 'src']) await shell(runner, 'git push', { workdir })
+    assert.deepEqual(runner.seen.questions.map(({ title }) => title), ['', ' in /x', ' in src'].map(where => 'DeepSeek wants to run a command' + where))
     await runner.close()
   }
 })
@@ -319,10 +324,12 @@ test('what the user denies stays denied, and no question is asked for it', async
 test('the user decides whether a command leaves the sandbox of DeepSeek Harness', async () => {
   for (const yes of [true, false]) {
     const runner = await open({ yes })
-    assert.equal(await shell(runner, 'touch /x', { sandbox_permissions: 'danger-full-access' }), yes ? 'allowed-once' : 'rejected')
+    const command = 'touch /x # ' + 'a long letter '.repeat(300)
+    assert.equal(await shell(runner, command, { sandbox_permissions: 'danger-full-access' }), yes ? 'allowed-once' : 'rejected')
     const [question] = runner.seen.questions
     assert.deepEqual([question.tool, question.title], ['sandbox', 'DeepSeek wants to leave its sandbox'])
-    assert.match(question.detail, /escalate sandbox to danger-full-access: why\n.*touch \/x/)
+    assert.match(question.detail, /^escalate sandbox to danger-full-access: why\n/)
+    assert.ok(question.detail.includes(command))
     await runner.close()
   }
 })

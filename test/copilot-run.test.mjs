@@ -322,9 +322,10 @@ test('risky commands and unknown tools are asked, answered yes and no', async ()
     const result = yes ? 'approve-once' : 'reject'
     assert.deepEqual(await shell(runner, 'ls && git push'), { hook: 'ask', result })
     assert.deepEqual(await shell(runner, 'git checkout .', { detach: true }), { hook: 'ask', result })
-    assert.deepEqual(await use(runner, 'store_memory', { fact: 'x' }), { hook: 'ask', result })
+    const fact = 'a long letter '.repeat(300)
+    assert.deepEqual(await use(runner, 'store_memory', { fact }), { hook: 'ask', result })
     assert.deepEqual(runner.seen.questions.map(({ command, tool }) => command ?? tool), ['ls && git push', 'git checkout .', 'store_memory'])
-    assert.equal(runner.seen.questions[2].detail, '{"fact":"x"}')
+    assert.equal(runner.seen.questions[2].detail, JSON.stringify({ fact }))
     // Without its text nobody can tell what a command does.
     assert.deepEqual(await use(runner, 'bash', { command: ['git', 'push'] }), { hook: 'ask', result })
     assert.deepEqual(await shell(runner, 'pnpm test'), { result: 'approve-once' })

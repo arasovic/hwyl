@@ -12,11 +12,10 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { isHwylMessage, isUnseen, send, UNSEEN, verdictOn } from '../../lib/gate.mjs'
-import { isRisky } from '../../lib/risky.mjs'
+import { detailOf, isRisky, whereOf } from '../../lib/risky.mjs'
 import { call } from './daemon.mjs'
 
 const LOOKUP_MS = 5_000
-const DETAIL_CHARS = 2000
 
 // Without the seconds this was started by the entry of an older Hwyl, which Grok stops long before a user answers.
 const [home, seconds] = process.argv.slice(2)
@@ -79,7 +78,7 @@ const boxed = { permission: 'deny', user_message: LEAVE, agent_message: LEAVE }
 // "Always" on the page counts for one tool of one server.
 function mcpQuestion({ mcp_server_name: server, url, command, tool_name: name, tool_input: input }) {
   const tool = `${server ?? url ?? command}/${name}`
-  return { tool, title: `Grok wants to use ${tool}`, detail: String(input ?? '').slice(0, DETAIL_CHARS) }
+  return { tool, title: `Grok wants to use ${tool}`, detail: detailOf(String(input ?? '')) }
 }
 
 let step
@@ -103,7 +102,7 @@ async function answer() {
   if (!isAsked) return input.sandbox ? boxed : askUnseen
   if (!member) return isMcp ? offLost : askLost
   if (!seconds) return isMcp ? off : ask
-  const question = isMcp ? mcpQuestion(input) : { command, title: 'Grok wants to run a command', detail: command }
+  const question = isMcp ? mcpQuestion(input) : { command, title: 'Grok wants to run a command' + whereOf(input.cwd, input.workspace_roots?.[0]), detail: command }
   // Grok's own rules still count after a yes.
   const answers = { yes: { permission: 'allow' }, no: refused, app: ask, lost: ask, free: {} }
   return answers[await verdictOn(home, member, question, Number(seconds))] ?? off

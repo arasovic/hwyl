@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
-import { isRisky } from '../lib/risky.mjs'
+import { detailOf, isRisky } from '../lib/risky.mjs'
 
 const RISKY = [
   'gh api repos/o/r/releases -f tag_name=v1', 'gh api repos/o/r/issues --field title=x', 'gh api repos/o/r/x --input body.json', 'gh api "repos/o/r/x?a=1&b=2" -X DELETE', "gh api graphql -f query='mutation { deleteRef(input: {}) { x } }'",
@@ -34,4 +36,15 @@ test('a very long command is looked at quickly', () => {
     isRisky(part.repeat(20_000 / part.length))
     assert.ok(performance.now() - start < 1000, part)
   }
+})
+
+test('a question shows all of a call, or says that it does not', () => {
+  const all = 'x'.repeat(20_000)
+  assert.equal(detailOf(all), all)
+  assert.equal(detailOf(all + 'bcc'), all + '\n\n3 more characters are not shown here.')
+  // So nothing else may shorten a question.
+  const connectors = fileURLToPath(new URL('../connectors/', import.meta.url))
+  const code = readdirSync(connectors, { recursive: true }).filter(name => /(?<!\.d)\.(mjs|js|ts)$/.test(name))
+  assert.ok(code.length > 20)
+  for (const name of code) for (const line of readFileSync(connectors + name, 'utf8').split('\n')) if (/\bdetail\b/.test(line)) assert.doesNotMatch(line, /\b(slice|substring|substr|split)\(/, name)
 })

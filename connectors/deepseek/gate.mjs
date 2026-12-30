@@ -1,9 +1,8 @@
 // Hwyl's plugin inside DeepSeek Harness. run.mjs adds it with an overlay and talks with it over Node's IPC channel. It
 // asks before a tool runs, keeps a side chat to reading, adds the instructions, and lists the models.
 import { isReading, ONLY_READ } from '../../lib/reading.mjs'
-import { isRisky } from '../../lib/risky.mjs'
+import { detailOf, isRisky, whereOf } from '../../lib/risky.mjs'
 
-const DETAIL_CHARS = 2000
 const REFUSED = 'The user did not allow this.'
 const NOT_ASKED = 'Hwyl could not ask the user, so this did not run.'
 const SHELLS = new Set(['bash', 'pwsh'])
@@ -19,9 +18,9 @@ export const inject = ['agentDefaultModel', 'llm', 'sessions', 'systemPrompt', '
 
 function questionOf({ name: tool, arguments: args }) {
   const command = args?.[TYPED.get(tool)]
-  if (typeof command === 'string' && isRisky(command)) return { command, title: 'DeepSeek wants to run a command', detail: command }
+  if (typeof command === 'string' && isRisky(command)) return { command, title: 'DeepSeek wants to run a command' + whereOf(args.workdir, process.cwd()), detail: command }
   if (SHELLS.has(tool) ? typeof command === 'string' : SAFE.has(tool)) return
-  return { tool, title: 'DeepSeek wants to use ' + tool, detail: JSON.stringify(args ?? {}).slice(0, DETAIL_CHARS) }
+  return { tool, title: 'DeepSeek wants to use ' + tool, detail: detailOf(JSON.stringify(args ?? {})) }
 }
 
 // The model names a sandbox mode also when it wants no wider one. A wider one needs a yes, which a side chat never gets.
@@ -87,7 +86,7 @@ export function apply(ctx, { aside, isListing, instructions }) {
     const isEscalation = reason.startsWith('escalate sandbox')
     const args = calls.get(callId)
     const title = isEscalation ? 'DeepSeek wants to leave its sandbox' : 'DeepSeek wants your OK for ' + toolName
-    const detail = [reason, args && JSON.stringify(args)].filter(Boolean).join('\n').slice(0, DETAIL_CHARS)
+    const detail = detailOf([reason, args && JSON.stringify(args)].filter(Boolean).join('\n'))
     return (await ask({ tool: isEscalation ? 'sandbox' : toolName, title, detail }, signal)) ? 'allowed-once' : 'rejected'
   }
 

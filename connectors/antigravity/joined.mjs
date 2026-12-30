@@ -10,30 +10,28 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { isHwylMessage, isUnseen, send, UNSEEN, verdictOn } from '../../lib/gate.mjs'
-import { isRisky } from '../../lib/risky.mjs'
+import { detailOf, isRisky, whereOf } from '../../lib/risky.mjs'
 import { TYPED } from './typed.mjs'
-
-const DETAIL_CHARS = 2000
 
 const [home, seconds] = process.argv.slice(2)
 const isMember = id => /^[\w-]+$/.test(id ?? '') && existsSync(join(home, 'members', `antigravity-${id}.json`))
 
-function questionOf({ name, args = {} }) {
+function questionOf({ name, args = {} }, project) {
   // A tool of a server comes as "call_mcp_tool", or under a name of its own when the server loads its tools at once.
   if (name === 'call_mcp_tool' || name.startsWith('mcp_')) {
     const isCall = name === 'call_mcp_tool'
     const tool = isCall ? `${args.ServerName}/${args.ToolName}` : name
     const input = (isCall ? args.Arguments : args) ?? ''
-    return { tool, title: `Antigravity wants to use ${tool}`, detail: (typeof input === 'string' ? input : JSON.stringify(input)).slice(0, DETAIL_CHARS) }
+    return { tool, title: `Antigravity wants to use ${tool}`, detail: detailOf(typeof input === 'string' ? input : JSON.stringify(input)) }
   }
   const command = args[TYPED[name]]
   if (typeof command !== 'string' || !isRisky(command)) return
   const isOutside = name === 'run_command' && String(args.BypassSandbox) === 'true'
-  return { command, title: `Antigravity wants to run a command${isOutside ? ' outside its sandbox' : ''}`, detail: command }
+  return { command, title: 'Antigravity wants to run a command' + (isOutside ? ' outside its sandbox' : '') + whereOf(args.Cwd, project), detail: command }
 }
 
 async function decide() {
-  const { toolCall, conversationId, rootConversationId } = JSON.parse(readFileSync(0, 'utf8'))
+  const { toolCall, conversationId, rootConversationId, workspacePaths } = JSON.parse(readFileSync(0, 'utf8'))
   // A subagent counts as the chat at the top.
   const id = [rootConversationId, conversationId].find(isMember)
   if (!id) return {}
@@ -41,7 +39,7 @@ async function decide() {
   const member = 'antigravity-' + id
   const command = String((Object.hasOwn(TYPED, name) && args?.[TYPED[name]]) || '')
   const isMessage = isHwylMessage(command)
-  const question = !isMessage && questionOf(toolCall)
+  const question = !isMessage && questionOf(toolCall, workspacePaths?.[0])
   if (!question) {
     const isSent = isMessage && name === 'run_command'
     // Also after the yes the sandbox would keep it from Hwyl.

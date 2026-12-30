@@ -1,12 +1,12 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { accessSync, constants } from 'node:fs'
+import { accessSync, constants, realpathSync } from 'node:fs'
 import { basename, delimiter, join } from 'node:path'
 
 import { exchange } from '../../lib/exchange.mjs'
 import { cleanEnv } from '../../lib/marks.mjs'
 import { isReading, ONLY_READ } from '../../lib/reading.mjs'
-import { isRisky } from '../../lib/risky.mjs'
+import { isRisky, whereOf } from '../../lib/risky.mjs'
 
 const KILL_MS = 3000
 const TRACED = ['system', 'assistant', 'user', 'result']
@@ -91,6 +91,8 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   let stderr = ''
   let buffer = ''
   const asking = new Set()
+  // Claude stays where a "cd" went, and says only in its hook where a call will run.
+  const folders = new Map()
   const initId = randomUUID()
   const ready = Promise.withResolvers()
   const exited = Promise.withResolvers()
@@ -113,16 +115,18 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     resolve(isAborted ? { status: 'aborted', text: 'Interrupted' } : { status, text })
   }
 
-  async function permit(requestId, { tool_name: tool, input, title: heading, description }) {
+  async function permit(requestId, { tool_name: tool, tool_use_id: use, input, title: heading, description }) {
     if (isAside) return respond(requestId, canAside(tool, input) ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: ONLY_READ })
+    const where = whereOf(folders.get(use), realpathSync(cwd))
+    folders.delete(use)
     let isAllowed = WORKS.includes(tool) && !needsUser(tool, input)
     if (!isAllowed) {
       asking.add(requestId)
       // What another tool does with a field of this name is not known.
       const command = WORKS.includes(tool) ? input?.command : undefined
       const question = command
-        ? { command, title: heading ?? 'Claude wants to run a command', detail: command }
-        : { tool, title: heading ?? `Claude wants to use ${tool}`, detail: description ?? JSON.stringify(input) }
+        ? { command, title: (heading ?? 'Claude wants to run a command') + where, detail: command }
+        : { tool, title: `Claude wants to use ${tool}`, detail: [JSON.stringify(input), heading, description].filter(Boolean).join('\n') }
       isAllowed = await Promise.resolve().then(() => ask(question)).catch(() => false)
       // Withdrawn while the user was deciding.
       if (!asking.delete(requestId)) return
@@ -133,11 +137,13 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   function control({ request_id, request }) {
     if (request.subtype === 'can_use_tool') return permit(request_id, request)
     if (request.subtype === 'hook_callback') {
-      const { tool_name, tool_input } = request.input
+      const { tool_name, tool_input, tool_use_id, cwd: folder } = request.input
       // This also holds back what the user's own rules allow.
       if (isAside) return respond(request_id, { hookSpecificOutput: { hookEventName: 'PreToolUse', ...(canAside(tool_name, tool_input) ? { permissionDecision: 'allow' } : { permissionDecision: 'deny', permissionDecisionReason: ONLY_READ }) } })
+      if (!needsUser(tool_name, tool_input)) return respond(request_id, {})
+      folders.set(tool_use_id, folder)
       // "ask" sends the call to can_use_tool even when an allow rule covers it. Deny rules still win.
-      return respond(request_id, needsUser(tool_name, tool_input) ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask' } } : {})
+      return respond(request_id, { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask' } })
     }
     write({ type: 'control_response', response: { subtype: 'error', request_id, error: 'not supported' } })
   }

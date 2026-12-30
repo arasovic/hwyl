@@ -525,11 +525,20 @@ test('what the engine asks by its own rules reaches the user, unless it only rea
   assert.equal(await permission(runner, 'run_command', 'write_file', { CommandLine: 'hwyl who', BypassSandbox: true }), 'ran')
   assert.deepEqual(asked(runner), ['run_command'])
   // Either of the two says that a command leaves the sandbox.
-  for (const [action, args] of [['unsandboxed', {}], ['command', { BypassSandbox: true }], ['command', { BypassSandbox: 'true' }]]) {
+  for (const [action, args, where] of [['unsandboxed', {}, ''], ['command', { BypassSandbox: true, Cwd: work }, ''], ['command', { BypassSandbox: 'true', Cwd: '/x' }, ' in /x']]) {
     assert.equal(await permission(runner, 'run_command', action, { CommandLine: 'pnpm test', ...args }), 'ran')
     const [question] = runner.seen.questions.splice(0)
-    assert.deepEqual([question.tool, question.title], ['unsandboxed', 'Antigravity wants to run a command outside its sandbox'])
+    assert.deepEqual([question.tool, question.title], ['unsandboxed', 'Antigravity wants to run a command outside its sandbox' + where])
   }
+  // A script can run in another folder.
+  for (const [Cwd, where] of [[work, ''], ['/x', ' in /x']]) {
+    assert.equal(await use(runner, 'run_workflow', { Script: 'git push', Cwd }), 'ran')
+    assert.equal(runner.seen.questions.splice(0)[0].title, 'Antigravity wants to run a command' + where)
+  }
+  // The user sees all that a tool gets.
+  const Prompt = 'a long letter '.repeat(300)
+  assert.equal(await use(runner, 'schedule', { Prompt }), 'ran')
+  assert.ok(runner.seen.questions[0].detail.includes(Prompt))
 })
 
 test('only a clear yes is one, also when the question fails', async () => {

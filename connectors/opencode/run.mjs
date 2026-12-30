@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 
 import { cleanEnv } from '../../lib/marks.mjs'
 import { ONLY_READ } from '../../lib/reading.mjs'
-import { commandQuestion, isReadingCall, isReadingPermission, permissionQuestion, questionOf, toolQuestion } from './calls.mjs'
+import { askedQuestion, isReadingCall, isReadingPermission, permissionQuestion, questionOf } from './calls.mjs'
 import { checkedCli, client, inFolder } from './opencode.mjs'
 
 export { isInstalled } from './opencode.mjs'
@@ -377,8 +377,10 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   }
 
   // OpenCode asks here when the user's settings or their organization insist on a question.
-  async function settle(of, { id, action, resources }) {
-    const question = action === 'shell' ? commandQuestion(resources.join('\n')) : toolQuestion(action, { resources })
+  async function settle(of, { id, source, ...request }) {
+    const question = askedQuestion(request, passed.get(source?.messageID + ' ' + source?.id)?.input)
+    // There is no "always" for a command.
+    if (request.action === 'shell') question.command = question.detail
     const decision = !isAside && (await yesTo(question)) ? 'once' : 'reject'
     await api('POST', `/api/session/${of}/permission/${id}/reply`, { decision })
   }

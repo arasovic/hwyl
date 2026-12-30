@@ -2,7 +2,7 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 
 import { isReading, ONLY_READ } from '../../lib/reading.mjs'
-import { isRisky } from '../../lib/risky.mjs'
+import { detailOf, isRisky } from '../../lib/risky.mjs'
 
 // Pi's own tools, and the search and web lookup tools of pi-fff and pi-web-access. Anything else has unknown effects.
 const READS = ['read', 'grep', 'find', 'ls', 'tool_search', 'ffgrep', 'fffind', 'fff-multi-grep', 'web_search', 'fetch_content', 'get_search_content', 'source_check']
@@ -13,7 +13,7 @@ function question(tool: string, input: Record<string, unknown>) {
     const command = String(input.command ?? '')
     return isRisky(command) ? { command, title: 'Run a risky command', detail: command } : undefined
   }
-  if (!SAFE.has(tool)) return { tool, title: `Use the tool ${tool}`, detail: JSON.stringify(input).slice(0, 2000) }
+  if (!SAFE.has(tool)) return { tool, title: `Use the tool ${tool}`, detail: detailOf(JSON.stringify(input)) }
 }
 
 // In a side chat only these run. Pi still lists the others, because another list makes it read the whole conversation again.

@@ -147,9 +147,10 @@ async function turn(id, prompt) {
   }
   if (text === 'policy') {
     forms.set(id, [{ id: newId('frm') }])
-    const replies = await Promise.all(['git push', 'ls'].map(command => new Promise(resolve => {
+    const { source } = await call(id, 'shell', { command: 'cd src && ls' })
+    const replies = await Promise.all([{ resources: ['git push'] }, { resources: ['ls'], source }].map(asked => new Promise(resolve => {
       const request = newId('per')
-      pending.set(request, { id: request, sessionID: id, action: 'shell', resources: [command], resolve })
+      pending.set(request, { id: request, sessionID: id, action: 'shell', ...asked, resolve })
     })))
     say(id, replies.join(' '))
     return end(id)
@@ -407,6 +408,14 @@ test('what needs the user is the risky command, the tool of a server and the edi
     assert.equal(asked('shell', { command: 'git push', ...elsewhere }).command, 'git push')
   }
   assert.equal(asked('shell', { command: 'ls', workdir: 'src' }), undefined)
+  // The same command can do something else in another place, so the question names that.
+  for (const [where, title] of [[{}, ''], [{ workdir: project }, ''], [{ workdir: 'src' }, ' in src'], [{ machine: 'other' }, ' on other'], [{ machine: 'other', workdir: '/x' }, ' on other in /x']]) {
+    assert.equal(asked('shell', { command: 'git push', ...where }).title, 'OpenCode wants to run a command' + title)
+  }
+  // The session that calls can work in another folder than the chat. A whole path does not count from there.
+  for (const [workdir, title] of [[undefined, ' in /x'], ['src', ' in /x in src'], [project, ''], ['/other', ' in /other'], ['~/other', ' in ~/other']]) {
+    assert.equal(calls.questionOf('shell', { command: 'git push', workdir }, { project, cwd: '/x' }).title, 'OpenCode wants to run a command' + title)
+  }
   for (const [tool, input] of [['write', { path: 'note.txt' }], ['patch', patchOf('note.txt')]]) assert.equal(asked(tool, { ...input, machine: 'other' }).tool, tool)
   for (const tool of ['read', 'glob', 'grep', 'webfetch', 'websearch', 'skill', 'execute', 'subagent', 'todowrite']) assert.equal(asked(tool, {}), undefined, tool)
   for (const tool of ['notes_write', 'cronjob', 'computer']) assert.equal(asked(tool, {}).tool, tool)
@@ -436,7 +445,13 @@ test('what needs the user is the risky command, the tool of a server and the edi
   assert.equal(permission({ action: 'shell', resources: ['opencode api GET /api/session'] }), undefined)
   assert.ok(permission({ action: 'webfetch', resources: ['http://x'], metadata: { method: 'DELETE' } }))
   assert.equal(permission({ action: 'webfetch', resources: ['http://x'], metadata: { method: 'GET' } }), undefined)
-  assert.ok(permission({ action: 'edit', resources: [join(root, 'outside.txt')] }))
+  // The user sees what goes into the file, as far as OpenCode says it.
+  const text = 'a long letter '.repeat(300)
+  const outside = join(root, 'outside.txt')
+  const files = { files: [{ file: outside, patch: '+' + text }] }
+  assert.equal(asked('write', { path: outside, content: text }).detail, `${outside}\n${JSON.stringify({ path: outside, content: text })}`)
+  assert.equal(permission({ action: 'edit', resources: [outside], metadata: files }).detail, `${outside}\n${JSON.stringify(files)}`)
+  assert.equal(permission({ action: 'edit', resources: [outside] }).detail, outside)
 
   assert.ok(calls.isReadingCall('shell', { command: 'cat note.txt' }))
   assert.ok(calls.isReadingCall('read', {}))
@@ -447,7 +462,15 @@ test('what needs the user is the risky command, the tool of a server and the edi
 
   const joinedQuestion = calls.joinedQuestion
   assert.equal(joinedQuestion('shell', { command: 'git push' }).command, 'git push')
-  assert.equal(joinedQuestion('notes_write', { text: 'hi' }).detail, '{"text":"hi"}')
+  assert.equal(joinedQuestion('shell', { command: 'git push', workdir: '../x' }).title, 'OpenCode wants to run a command in ../x')
+  assert.equal(joinedQuestion('notes_write', { text }).detail, JSON.stringify({ text }))
+  assert.equal(calls.askedQuestion({ action: 'shell', resources: ['ls', text] }).detail, 'ls\n' + text)
+  // Of a command OpenCode names only parts, without "export", "cd" and the folder.
+  const command = 'export NODE_OPTIONS=--require=./x.js; cd packages/b && npm run build'
+  const part = { action: 'shell', resources: ['npm run build'] }
+  assert.deepEqual(calls.askedQuestion(part, { command, workdir: 'src' }), { tool: 'shell', title: 'OpenCode wants to run a command in src', detail: command })
+  assert.equal(calls.askedQuestion(part, { code: text }).detail, 'npm run build\n' + JSON.stringify({ code: text }))
+  assert.equal(calls.askedQuestion({ action: 'external_directory', resources: ['/other/*'] }, { command }).detail, '/other/*\n' + JSON.stringify({ command }))
   for (const [tool, input] of [['shell', { command: 'ls' }], ['write', { path: '/etc/hosts' }], ['question', {}], ['read', {}], ['cd', { path: 'gpu:~/x' }]]) assert.equal(joinedQuestion(tool, input), undefined, tool)
 })
 
@@ -608,7 +631,8 @@ test('a question that the settings of the user insist on reaches the user, and a
     clear()
     const runner = await open({ yes })
     assert.equal((await runner.send('policy')).text, yes ? 'once once' : 'reject reject')
-    assert.deepEqual(runner.seen.questions.map(({ command }) => command).sort(), ['git push', 'ls'])
+    // OpenCode names only a part of the second one, and the user sees all of it.
+    assert.deepEqual(runner.seen.questions.map(({ command, detail }) => [command, detail]).sort(), ['cd src && ls', 'git push'].map(command => [command, command]))
     assert.ok(logged().some(line => line.form))
     await runner.close()
   }
@@ -927,8 +951,8 @@ async function loadJoined(t, plugin = joined) {
       return id
     },
     // What the settings of the user ask about, as OpenCode checks it.
-    async evaluate(id, effect = 'ask', sessionID = 'ses_j', messageID = 'msg of ' + id, action = 'shell', resources = ['ls -la']) {
-      const event = { action, resources, effect, sessionID, source: { type: 'tool', messageID, id } }
+    async evaluate(id, effect = 'ask', sessionID = 'ses_j', messageID = 'msg of ' + id, action = 'shell', resources = ['ls -la'], metadata) {
+      const event = { action, resources, metadata, effect, sessionID, source: { type: 'tool', messageID, id } }
       await hooks.evaluate(event)
       return event
     },
@@ -1009,6 +1033,18 @@ test('a session that the user opened waits for the page before what is risky, an
   })
   const [, id] = /hwyl reply (\S+)/.exec(text)
   // While it answers Hwyl, what the settings of the user ask about waits on the page too, also for a helper.
+  // OpenCode names only a part of a command there. The user sees all of the call, which is kept until its step ends.
+  const whole = { command: 'export A=1; cd sub && npm test', workdir: 'src' }
+  for (const [tool, input, detail, isOver] of [['shell', whole, whole.command], ['execute', { code: 'run()' }, 'npm test\n{"code":"run()"}'], ['shell', whole, 'npm test', true]]) {
+    const call = await plugin.before(tool, input, 'ses_helper')
+    if (isOver) end('session.step.ended', 'msg of ' + call)
+    assert.deepEqual(await page.asks(), [])
+    const said = plugin.evaluate(call, 'ask', 'ses_helper', undefined, 'shell', ['npm test'])
+    const ask = await page.asked()
+    assert.equal(ask.detail, detail)
+    await page.api('POST', 'asks', { id: ask.id, choice: 'no' })
+    assert.equal((await said).effect, 'deny')
+  }
   for (const [choice, effect, sessionID] of [['yes', 'allow', 'ses_j'], ['no', 'deny', 'ses_helper'], ['always', 'allow', 'ses_j']]) {
     const said = plugin.evaluate('call_own', 'ask', sessionID)
     const ask = await page.asked()
@@ -1018,6 +1054,11 @@ test('a session that the user opened waits for the page before what is risky, an
   }
   assert.equal((await plugin.evaluate('call_own')).effect, 'allow')
   assert.equal((await plugin.evaluate('call_own', 'deny')).effect, 'deny')
+  const edit = plugin.evaluate('call_edit', 'ask', 'ses_j', undefined, 'edit', ['note.txt'], { files: [{ file: 'note.txt', patch: '+x' }] })
+  const { id: editId, title: editTitle, detail: change } = await page.asked()
+  assert.deepEqual([editTitle, change], ['OpenCode wants to use edit', 'note.txt\n{"files":[{"file":"note.txt","patch":"+x"}]}'])
+  await page.api('POST', 'asks', { id: editId, choice: 'yes' })
+  assert.equal((await edit).effect, 'allow')
   assert.equal((await plugin.evaluate('call_own', 'ask', 'ses_other')).effect, 'ask')
   assert.deepEqual(await page.asks(), [])
   const reply = await start(process.execPath, [CLI, 'reply', id], 'It is done.', me).closed
@@ -1086,12 +1127,27 @@ test('while no browser shows the page, OpenCode asks before a message to another
   // The page was open until now.
   await sleep(5000)
   await check()
-  // A risky command waits on the page all the same, because "opencode --auto" says yes to a question of OpenCode.
-  const both = plugin.before('shell', { command: tell + '\ngit push' })
-  // To look for it is to open the page, so not before the plugin has decided.
+  // What waits on the page anyway still does, because "opencode --auto" says yes to a question of OpenCode: a risky command, and
+  // what the settings ask about while the session answers Hwyl.
+  await page.api('POST', 'messages', { chat: read(join(home, 'seats', 'opencode-ses_j.json')).chat, to: ['opencode-ses_j'], text: 'Is it done?' })
+  const risky = plugin.before('shell', { command: tell + '\ngit push' })
+  const inSettings = judged(['ls', tell], 'ses_j', 'ask')
+  // To look for them is to open the page, so not before the plugin has decided.
   await sleep(500)
-  await page.api('POST', 'asks', { id: (await page.asked()).id, choice: 'yes' })
-  assert.equal((await plugin.evaluate(await both, 'ask', 'ses_j', undefined, 'shell', [tell, 'git push'])).effect, 'allow')
+  const asks = await page.asks()
+  assert.equal(asks.length, 2)
+  for (const { id, tool } of asks) await page.api('POST', 'asks', { id, choice: tool ? 'always' : 'yes' })
+  assert.equal((await plugin.evaluate(await risky, 'ask', 'ses_j', undefined, 'shell', [tell, 'git push'])).effect, 'allow')
+  assert.equal((await inSettings).effect, 'allow')
+  // "Always" holds for the settings. It is no yes to a message that nobody would see.
+  await sleep(5000)
+  assert.equal((await judged(['ls'], 'ses_j', 'ask')).effect, 'allow')
+  for (const isClosed of [false, true]) {
+    if (isClosed) await page.stop()
+    const { effect, message } = await judged(['ls', tell], 'ses_j', 'ask')
+    assert.equal(effect, 'ask')
+    assert.match(message, /^No browser shows Hwyl's page/)
+  }
 })
 
 test('the plugin lets a call run only on a word of lib/gate.mjs that it knows', async t => {

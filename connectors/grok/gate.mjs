@@ -6,9 +6,8 @@ import { fileURLToPath } from 'node:url'
 
 import { isInside } from '../../lib/inside.mjs'
 import { isReading, ONLY_READ } from '../../lib/reading.mjs'
-import { isRisky } from '../../lib/risky.mjs'
+import { detailOf, isRisky } from '../../lib/risky.mjs'
 
-const DETAIL_CHARS = 2000
 const SHELLS = new Set(['run_terminal_command', 'monitor'])
 const EDITS = new Set(['write', 'search_replace', 'hashline_edit'])
 // The tools that change nothing.
@@ -25,7 +24,7 @@ const isPlan = (file, cwd) => isInside(file, join(process.env.GROK_HOME || join(
 export function toolQuestion(tool, input) {
   // An MCP tool is asked about by its own name, so that "always" covers that one tool.
   const name = (tool === 'use_tool' && input?.tool_name) || tool || 'an unknown tool'
-  return { tool: name, title: 'Grok wants to use ' + name, detail: JSON.stringify(input ?? {}).slice(0, DETAIL_CHARS) }
+  return { tool: name, title: 'Grok wants to use ' + name, detail: detailOf(JSON.stringify(input ?? {})) }
 }
 
 // A shell command is judged by what it says, an edit by where it goes, and every tool that is not known is asked about.

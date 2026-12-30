@@ -65,7 +65,7 @@ function dialogQuestion({ method, title, message, options }) {
   if (method !== 'select' || options?.length !== 2) return
   const yes = options.find(option => /^\W*(yes|allow|approve|ok)\b/i.test(option))
   const no = options.find(option => /^\W*(no|block|deny|cancel|reject)\b/i.test(option))
-  if (yes && no) return { question, reply: isYes => ({ value: isYes ? yes : no }) }
+  if (yes && no) return { question: { ...question, detail: `${question.detail}\n\n${yes}\n${no}` }, reply: isYes => ({ value: isYes ? yes : no }) }
 }
 
 function outcome(message, isAborted) {

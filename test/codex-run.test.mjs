@@ -149,6 +149,13 @@ test('the hook marks risky commands, and the mark stays out of the question', as
   await runner.close()
 })
 
+test('a command in another folder than that of the chat says so', async () => {
+  const runner = await open()
+  for (const cwd of [tmpdir(), '/x']) await runner.send(request('item/commandExecution/requestApproval', { command: 'git push', cwd }))
+  await runner.close()
+  assert.deepEqual(runner.seen.questions.map(({ title }) => title), ['Codex wants to run a command', 'Codex wants to run a command in /x'])
+})
+
 test('only risky commands are asked, answered yes and no', async () => {
   for (const yes of [true, false]) {
     const runner = await open({ yes })

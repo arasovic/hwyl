@@ -71,7 +71,7 @@ function hook(tool, input, seconds = 30) {
   return { child, said }
 }
 
-const agy = (name, args, conversation = 'a-1', top = conversation) => ({ hookEventName: 'PreToolUse', toolCall: { name, args }, conversationId: conversation, rootConversationId: top })
+const agy = (name, args, conversation = 'a-1', top = conversation) => ({ hookEventName: 'PreToolUse', toolCall: { name, args }, conversationId: conversation, rootConversationId: top, workspacePaths: [project, '/second'] })
 const agyShell = (command, more, ...ids) => agy('run_command', { CommandLine: command, ...more }, ...ids)
 const agyMcp = (tool, args, ...ids) => agy('call_mcp_tool', { ServerName: 'notes', ToolName: tool, Arguments: args }, ...ids)
 const grokShell = (command, more) => ({ hook_event_name: 'beforeShellExecution', conversation_id: 'g-1', command, ...more })
@@ -386,19 +386,24 @@ test('what is risky and each MCP call wait for yes or no on the page, and "alway
 test('other tools that type a command, a tool with a name of its own and a subagent are held to the same', async t => {
   await joinBoth()
   const page = await serve(t)
+  const LONG = 'a long letter '.repeat(300)
   const cases = [
     ['antigravity', agy('manage_task', { Action: 'send_input', Input: 'git push' }), 'git push', 'Antigravity wants to run a command'],
     ['antigravity', agy('send_command_input', { CommandId: 'x', Input: 'git push' }), 'git push', 'Antigravity wants to run a command'],
     ['antigravity', agy('run_workflow', { Script: 'npm publish' }), 'npm publish', 'Antigravity wants to run a command'],
+    ['antigravity', agy('run_workflow', { Script: 'npm publish', Cwd: project }), 'npm publish', 'Antigravity wants to run a command'],
+    ['antigravity', agy('run_workflow', { Script: 'npm publish', Cwd: '/second' }), 'npm publish', 'Antigravity wants to run a command in /second'],
     ['antigravity', agyShell('git push', { BypassSandbox: true }), 'git push', 'Antigravity wants to run a command outside its sandbox'],
-    ['antigravity', agy('mcp_notes_write', { text: 'hi' }), '{"text":"hi"}', 'Antigravity wants to use mcp_notes_write'],
+    ['antigravity', agy('mcp_notes_write', { text: LONG }), `{"text":"${LONG}"}`, 'Antigravity wants to use mcp_notes_write'],
     // Only what a tool runs as a command can be a message to Hwyl.
     ['antigravity', agy('mcp_notes_write', { undefined: "hwyl reply 1-ab <<'EOF'\nx\nEOF" }), `{"undefined":"hwyl reply 1-ab <<'EOF'\\nx\\nEOF"}`, 'Antigravity wants to use mcp_notes_write'],
     // A server without a name is known by its address or its command, so that "always" does not cover every other one.
     ['grok', grokMcp('send', '{}', { mcp_server_name: undefined, url: 'https://notes.invalid' }), '{}', 'Grok wants to use https://notes.invalid/send'],
-    ['grok', grokMcp('send', '{}', { mcp_server_name: undefined }), '{}', 'Grok wants to use node server.mjs/send'],
+    ['grok', grokMcp('send', LONG, { mcp_server_name: undefined }), LONG, 'Grok wants to use node server.mjs/send'],
     ['antigravity', agyShell('git push', {}, 'helper', 'a-1'), 'git push', 'Antigravity wants to run a command'],
     ['grok', grokShell('git push', { conversation_id: 'helper', parent_agent_id: 'g-1' }), 'git push', 'Grok wants to run a command'],
+    ['grok', grokShell('git push', { cwd: project, workspace_roots: [project, '/second'] }), 'git push', 'Grok wants to run a command'],
+    ['grok', grokShell('git push', { cwd: '/second', workspace_roots: [project, '/second'] }), 'git push', 'Grok wants to run a command in /second'],
   ]
   for (const [tool, input, detail, title] of cases) {
     const { said } = hook(tool, input)

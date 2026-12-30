@@ -15,8 +15,9 @@ const log = process.env.FAKE_LOG ?? 'no-log'
 const history = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\\n').filter(Boolean) : []
 const say = event => process.stdout.write(JSON.stringify(event) + '\\n')
 const reply = (text, stopReason = 'stop') => say({ type: 'message_end', message: { role: 'assistant', stopReason, content: [{ type: 'text', text }] } })
-const end = text => (reply(text), say({ type: 'agent_settled', aborted: false }))
+const end = text => (reply(text), say({ type: 'agent_settled', aborted: isRunning = false }))
 let buffer = ''
+let isRunning = false
 process.stdin.on('data', chunk => {
   const lines = (buffer + chunk).split('\\n')
   buffer = lines.pop()
@@ -25,15 +26,21 @@ process.stdin.on('data', chunk => {
 function handle(command) {
   if (command.type === 'get_state') return say({ id: command.id, type: 'response', success: true, data: { sessionId: id, messageCount: history.length, model: { provider: 'shop', id: 'big' }, thinkingLevel: 'high' } })
   if (command.type === 'get_available_models') return say({ id: command.id, type: 'response', success: true, data: { models: [{ provider: 'shop', id: 'big', name: 'Big', reasoning: true, thinkingLevelMap: { off: null, xhigh: 'xhigh' } }, { provider: 'shop', id: 'small', name: 'Small', reasoning: false }] } })
-  if (command.type === 'abort') return reply('', 'aborted'), say({ type: 'agent_settled', aborted: true })
-  if (command.type === 'extension_ui_response') return end('confirmed ' + command.confirmed)
-  const { message } = command
-  fs.appendFileSync(log, message + '\\n')
+  // Pi says nothing about a stop when nothing runs.
+  if (command.type === 'abort') return isRunning && (reply('', 'aborted'), say({ type: 'agent_settled', aborted: !(isRunning = false) }))
+  if (command.type === 'extension_ui_response') return end('confirmed ' + (command.confirmed ?? command.value))
+  fs.appendFileSync(log, command.message + '\\n')
   say({ id: command.id, type: 'response', success: true, data: { disposition: 'started' } })
   process.stdout.write('not json\\n')
+  // As in Pi, the run begins a moment later.
+  setTimeout(begin, 20, command.message)
+}
+function begin(message) {
+  isRunning = true
   say({ type: 'agent_start' })
   if (message === 'die') return process.stderr.write('boom'), setTimeout(() => process.exit(3), 20)
   if (message === 'ask') return say({ type: 'extension_ui_request', id: 'q', method: 'confirm', title: 'hwyl:ask', message: JSON.stringify({ command: 'echo npm publish', title: 't', detail: 'd' }) })
+  if (message === 'choose') return say({ type: 'extension_ui_request', id: 'q', method: 'select', title: 'Clean up?', options: ['No', 'Yes, delete all'] })
   if (message === 'wait') return say({ type: 'tool_execution_start', toolName: 'read', args: { path: '/x/math.js' } })
   if (message === 'choice') return end(['--model', '--thinking'].map(name => args.includes(name) ? args[args.indexOf(name) + 1] : 'own').join(' '))
   if (message === 'args') return end(args.concat('aside=' + process.env.HWYL_ASIDE).join(' '))
@@ -97,18 +104,25 @@ test('a question is answered yes and no', async () => {
     const { agent, seen } = await open({ isYes })
     assert.equal((await agent.send('ask')).text, `confirmed ${isYes}`)
     assert.equal(seen.asked[0].command, 'echo npm publish')
+    // An extension of the user asks with words of its own, and the user sees what their yes and their no stand for.
+    assert.equal((await agent.send('choose')).text, `confirmed ${isYes ? 'Yes, delete all' : 'No'}`)
+    assert.deepEqual(seen.asked[1], { title: 'Clean up?', detail: 'Clean up?\n\nYes, delete all\nNo' })
     await agent.close()
   }
 })
 
 test('interrupt aborts the turn and the session stays usable', async () => {
-  const { agent, seen } = await open()
-  const turn = agent.send('wait')
-  setTimeout(agent.interrupt, 100)
-  assert.equal((await turn).status, 'aborted')
-  assert.ok(seen.activity.includes('Reading math.js'))
-  assert.equal((await agent.send('next')).status, 'answer')
-  await agent.close()
+  // Also before the run began, where Hwyl stops it a second time. That one is not for the next turn.
+  for (const isEarly of [true, false]) {
+    const { agent, seen } = await open()
+    const turn = agent.send('wait')
+    if (isEarly) agent.interrupt()
+    else setTimeout(agent.interrupt, 100)
+    const next = await turn.then(({ status }) => (assert.equal(status, 'aborted'), agent.send('next')))
+    await agent.close()
+    assert.ok(seen.activity.includes('Reading math.js'))
+    assert.equal(next.status, 'answer')
+  }
 })
 
 test('a process that dies ends the turn with the reason', async () => {
@@ -149,8 +163,10 @@ test('the extension asks about risky commands and unknown tools only', async () 
   assert.equal(await call('bash', { command: 'npm test' }), undefined)
   assert.equal(await call('web_search', { query: 'x' }), undefined)
   assert.deepEqual(await call('bash', { command: 'git push' }), { block: true, reason: 'The user said no.' })
-  await call('mcp__mail__send', {})
+  const mail = { text: 'a long letter '.repeat(300) }
+  await call('mcp__mail__send', mail)
   assert.deepEqual(asked.map(question => question.command ?? question.tool), ['git push', 'mcp__mail__send'])
+  assert.equal(asked[1].detail, JSON.stringify(mail))
 })
 
 test('a side chat is a copy in a folder of its own, which goes with it', async () => {

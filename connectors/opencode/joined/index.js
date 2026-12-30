@@ -2,9 +2,10 @@
 // session that is in Hwyl, what is risky and every call of a tool of a server or a plugin wait for the user's OK on
 // Hwyl's page. While a message from Hwyl is being answered, what OpenCode itself would ask about waits there too. When
 // Hwyl is closed, OpenCode asks about a command, and another call goes on as OpenCode has it, or does not run while a message
-// from Hwyl is being answered. When Hwyl goes away while its question waits, nothing runs, because "opencode --auto" says yes
-// to a question of OpenCode. While no browser shows the page, OpenCode asks before a message to another agent, in every
-// session. All else in a session that is not in Hwyl goes on as before.
+// from Hwyl is being answered. When Hwyl goes away while the question about one of these waits, it does not run, because
+// "opencode --auto" says yes to a question of OpenCode. What only the settings ask about is then asked in OpenCode. While no
+// browser shows the page, OpenCode asks before a message to another agent, in every session. All else in a session that is not
+// in Hwyl goes on as before.
 import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -27,6 +28,8 @@ export default {
     // message, so an id alone could give another call the yes of this one.
     const allowed = new Set()
     const waiting = new Set()
+    // What the calls of a message got, until its step ends.
+    const inputs = new Map()
     const nameOf = (message, id) => message + ' ' + id
     // The messages of the model with a call that OpenCode has to ask about. Not the calls: what a script calls is checked under
     // the id of the script.
@@ -67,6 +70,7 @@ export default {
       const member = await memberOf(event.sessionID)
       if (!member) return
       const call = nameOf(event.messageID, event.id)
+      inputs.set(event.messageID, { ...inputs.get(event.messageID), [event.id]: event.input })
       const command = event.tool === 'shell' ? event.input?.command : undefined
       // Its answer must reach Hwyl also when the settings ask about every command: nobody may be looking at OpenCode.
       if (typeof command === 'string' && isHwylMessage(command)) return void allowed.add(call)
@@ -79,27 +83,21 @@ export default {
     })
 
     await ctx.permission.hook('evaluate', async event => {
-      const { action, resources, sessionID, source } = event
+      const { sessionID, source } = event
       const call = nameOf(source?.messageID, source?.id)
       // The user said yes on the page, so OpenCode does not ask the same again, except about what a script calls: that is checked
       // under the id of the script. What their settings deny stays denied.
       if (allowed.has(call) && event.effect === 'ask') event.effect = 'allow'
+      // While it answers Hwyl, the user may not be looking at OpenCode, and "opencode --auto" says yes there. So this comes first.
+      const member = event.effect === 'ask' && (await memberOf(sessionID))
+      if (member && isAnswering(home, member)) {
+        const verdict = await onPage(source?.messageID, member, askedQuestion(event, inputs.get(source?.messageID)?.[source.id]))
+        if (verdict === 'yes') event.effect = 'allow'
+        if (verdict === 'no') Object.assign(event, { effect: 'deny', message: DENIED })
+      }
+      // Also after an "Always" on the page, which needs nobody there.
       const reason = event.effect !== 'deny' && (await reasonToAsk(event))
-      if (reason) {
-        event.effect = 'ask'
-        event.message = reason
-        return
-      }
-      if (event.effect !== 'ask') return
-      // While it answers Hwyl, the user may not be looking at OpenCode.
-      const member = await memberOf(sessionID)
-      if (!member || !isAnswering(home, member)) return
-      const verdict = await onPage(source?.messageID, member, askedQuestion(action, resources))
-      if (verdict === 'yes') event.effect = 'allow'
-      if (verdict === 'no') {
-        event.effect = 'deny'
-        event.message = DENIED
-      }
+      if (reason) Object.assign(event, { effect: 'ask', message: reason })
     })
 
     // When the user stops a turn in OpenCode, its questions go off the page. The end of a tool would not do: a call that a script
@@ -108,7 +106,9 @@ export default {
     ;(async () => {
       for (let next = await events.next(); !next.done; next = await events.next()) {
         const { type, data } = next.value
-        if (type === 'session.step.ended' || type === 'session.step.failed') for (const { message, stop } of waiting) if (message === data.assistantMessageID) stop.abort()
+        if (type !== 'session.step.ended' && type !== 'session.step.failed') continue
+        inputs.delete(data.assistantMessageID)
+        for (const { message, stop } of waiting) if (message === data.assistantMessageID) stop.abort()
       }
     })().catch(() => {})
     return () => void events.return?.()

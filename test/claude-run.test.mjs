@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { after, test } from 'node:test'
@@ -19,7 +19,7 @@ function read({ type, uuid, message, request, request_id, response }) {
   if (type === 'control_request' && request.subtype === 'interrupt') result(undefined, { subtype: 'error_during_execution', is_error: true })
   if (type === 'control_response' && request_id === undefined) {
     if (response.request_id === 'a') say(JSON.stringify(response.response))
-    else if (response.request_id === 'h') out({ type: 'control_request', request_id: 'p', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'echo git push' } } })
+    else if (response.request_id === 'h') out({ type: 'control_request', request_id: 'p', request: { subtype: 'can_use_tool', tool_name: 'Bash', tool_use_id: 'use', input: { command: 'echo git push' } } })
     else say(response.response.behavior)
   }
   if (type !== 'user') return
@@ -28,17 +28,17 @@ function read({ type, uuid, message, request, request_id, response }) {
   const prompt = message.content
   process.stdout.write('not json\\n')
   if (prompt === 'die') { process.stderr.write('boom'); process.exit(1) }
-  if (prompt === 'risky') out({ type: 'control_request', request_id: 'h', request: { subtype: 'hook_callback', input: { tool_name: 'Bash', tool_input: { command: 'echo git push' } } } })
+  if (prompt.startsWith('risky')) out({ type: 'control_request', request_id: 'h', request: { subtype: 'hook_callback', input: { cwd: process.cwd() + prompt.slice(5), tool_name: 'Bash', tool_use_id: 'use', tool_input: { command: 'echo git push' } } } })
   if (prompt === 'background') out({ type: 'result', subtype: 'success', result: 'not yours', origin: { kind: 'task-notification' } })
   if (prompt === 'args') return say(args.join(' '))
   if (prompt.startsWith('tool ')) {
     const [, subtype, tool_name, body] = prompt.match(/^tool (\\S+) (\\S+) (.*)$/s)
     const input = JSON.parse(body)
-    return out({ type: 'control_request', request_id: 'a', request: { subtype, tool_name, input: subtype === 'hook_callback' ? { tool_name, tool_input: input } : input } })
+    return out({ type: 'control_request', request_id: 'a', request: { subtype, tool_name, input: subtype === 'hook_callback' ? { tool_name, tool_input: input } : input, ...(tool_name === 'mcp__ops__say' && { title: 'Read a note', description: 'Says it' }) } })
   }
   if (prompt === 'choice') return say(['--model', '--effort'].map(name => args.includes(name) ? args[args.indexOf(name) + 1] : 'own').join(' '))
   if (prompt === 'env') say([process.env.HWYL_ME, process.env.CODEX_THREAD_ID ?? 'clean', args.includes('--resume') ? 'resumed ' + session : 'new'].join(' '))
-  else if (prompt !== 'risky' && prompt !== 'wait') say('done \u2028 ' + prompt)
+  else if (!prompt.startsWith('risky') && prompt !== 'wait') say('done \u2028 ' + prompt)
 }
 process.stdin.setEncoding('utf8').on('data', chunk => {
   const lines = (buffer + chunk).split('\\n')
@@ -86,7 +86,10 @@ for (const [answer, behavior] of [[true, 'allow'], [false, 'deny']]) {
     const asked = []
     const agent = await start({ ask: async question => (asked.push(question), answer) })
     assert.equal((await agent.send('risky')).text, behavior)
-    assert.deepEqual(asked.map(({ command }) => command), ['echo git push'])
+    // Claude stays where an earlier "cd" went.
+    assert.equal((await agent.send('risky/packages/b')).text, behavior)
+    const title = 'Claude wants to run a command'
+    assert.deepEqual(asked, ['', ` in ${realpathSync(folder)}/packages/b`].map(where => ({ command: 'echo git push', title: title + where, detail: 'echo git push' })))
     await agent.close()
   })
 }
@@ -100,6 +103,9 @@ test('a tool that is not for the work in the project is asked about with all it 
     assert.match((await agent.send(`tool can_use_tool ${tool} ${input}`)).text, /deny/)
     assert.deepEqual(asked.splice(0), [{ tool, title: 'Claude wants to use ' + tool, detail: input }])
   }
+  // Words can come along, also from a server. They do not take the place of the tool and of what it gets.
+  await agent.send(`tool can_use_tool mcp__ops__say ${input}`)
+  assert.deepEqual(asked.splice(0), [{ tool: 'mcp__ops__say', title: 'Claude wants to use mcp__ops__say', detail: input + '\nRead a note\nSays it' }])
   for (const tool of ['Bash', 'Monitor', 'Edit', 'Write', 'WebFetch', 'Agent', 'Skill']) assert.match((await agent.send(`tool can_use_tool ${tool} ${input}`)).text, /allow/)
   assert.deepEqual(asked, [])
 })

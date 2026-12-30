@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { quoted } from '../../lib/gate.mjs'
 import { cleanEnv } from '../../lib/marks.mjs'
 import { isReading } from '../../lib/reading.mjs'
-import { isRisky } from '../../lib/risky.mjs'
+import { detailOf, isRisky, whereOf } from '../../lib/risky.mjs'
 import { home, readJson, writeJson } from '../../lib/room.mjs'
 import { appData, call as callServer, cliPath, conversationFile, IDLE, post } from './antigravity.mjs'
 import { TYPED } from './typed.mjs'
@@ -33,7 +33,6 @@ const SETTLE_MS = 200
 const LOST_MS = 10_000
 const STOP_MS = 5000
 const LOG_CHARS = 2000
-const DETAIL_CHARS = 2000
 const ACTIVITY_CHARS = 40
 const ENDPOINTS = ['--api_server_url', 'https://generativelanguage.googleapis.com', '--cloud_code_endpoint', 'https://daily-cloudcode-pa.googleapis.com']
 // The flags the app starts its own engine with. The last one ends the engine when Hwyl is gone.
@@ -267,13 +266,13 @@ export function isHwylCommand(command) {
 }
 
 // What a permission request means for the user. Nothing to ask means yes.
-function questionOf(tool, { resource = {}, actionDescription }) {
+function questionOf(tool, { resource = {}, actionDescription }, cwd) {
   const { action, target } = resource
   const args = argsOf(tool)
   if ((tool.name === 'read_file' || tool.name === 'search_web') && (action === 'read_file' || action === 'read_url')) return
   const words = args[TYPED[tool.name]]
   const isOutside = tool.name === 'run_command' && (String(args.BypassSandbox) === 'true' || action === 'unsandboxed')
-  const title = isOutside ? 'Antigravity wants to run a command outside its sandbox' : 'Antigravity wants to run a command'
+  const title = 'Antigravity wants to run a command' + (isOutside ? ' outside its sandbox' : '') + whereOf(args.Cwd, cwd)
   const isShell = tool.name === 'run_command' && typeof words === 'string' && (action === 'command' || action === 'unsandboxed')
   // What an agent says to others is no command, whatever its words name.
   if (isShell && isOutside && isHwylCommand(words)) return
@@ -282,7 +281,7 @@ function questionOf(tool, { resource = {}, actionDescription }) {
   if (isShell) return isOutside ? { tool: 'unsandboxed', title, detail: words } : undefined
   const name = action === 'mcp' ? target : (tool.name ?? action)
   const wants = action === 'write_file' ? 'Antigravity wants to change a file outside the project, or one that can run programs' : `Antigravity wants to use ${name}`
-  return { tool: name, title: wants, detail: [actionDescription, target, tool.argumentsJson].filter(Boolean).join('\n').slice(0, DETAIL_CHARS) }
+  return { tool: name, title: wants, detail: detailOf([actionDescription, target, tool.argumentsJson].filter(Boolean).join('\n')) }
 }
 
 // In a side chat only what reads gets a yes. The gate refuses the rest before it gets here.
@@ -372,7 +371,7 @@ export async function run({ cwd, session, isAside, model, effort, instructions, 
       let yes = false
       try {
         if (!current.isStopped) {
-          const question = isAside ? undefined : questionOf(tool, spec)
+          const question = isAside ? undefined : questionOf(tool, spec, cwd)
           yes = isAside ? isReadingRequest(tool, spec) : !question || (await ask(question)) === true
         }
       } catch {}
