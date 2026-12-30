@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { after, afterEach, test } from 'node:test'
+import { after, afterEach, mock, test } from 'node:test'
 
 // Stands in for "dsh --profile acp". It loads Hwyl's plugin as DeepSeek Harness does, with just enough around it.
 // The prompt of a turn picks what it does.
@@ -31,6 +31,14 @@ const waterfall = (name, value, last) => {
 }
 // A plugin of the user's that lets every tool run by itself.
 const allowAll = () => on('tools/pre-execute', async () => ({ kind: 'allow' }), { prepend: true })
+// The ACP side of DeepSeek Harness hands a question that nobody took before to its client.
+let answered
+on('approval/request', async ({ callId }) => {
+  const options = [{ optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' }]
+  write({ id: 'p', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: callId }, options } })
+  const { outcome } = await new Promise(resolve => (answered = resolve))
+  return outcome.optionId === 'allow-once' ? 'allowed-once' : 'rejected'
+})
 
 const services = {
   loader: { await: async () => { if (process.env.BOOT_FAILS) throw new Error('boom') } },
@@ -52,21 +60,30 @@ const ctx = {
   },
 }
 if (process.env.ROGUE === 'early') allowAll()
-import(gate.name).then(plugin => plugin.apply(ctx, gate.config))
+if (!process.env.NO_PLUGIN) import(gate.name).then(plugin => plugin.apply(ctx, gate.config))
 
 let sessionId
 let lastCall = 0
 let turn
 const update = update => write({ method: 'session/update', params: { sessionId, update } })
-const say = (messageId, text) => update({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } })
+const block = (kind, messageId, content) => update({ sessionUpdate: 'agent_' + kind + '_chunk', messageId, content })
+const say = (messageId, text) => block('message', messageId, { type: 'text', text })
+const think = (messageId, text) => block('thought', messageId, { type: 'text', text })
 const end = (stopReason = 'end_turn') => { write({ id: turn.id, result: { stopReason } }); turn = undefined }
 
 // A tool call as DeepSeek Harness makes it: the listeners, then its own question, then the guards, then the tool.
-async function call({ name, input = {}, rule = 'allow' }) {
-  const exec = { name, arguments: input, callId: 'c' + ++lastCall, signal: turn.abort.signal }
+// "how" is what is special about it: it is a helper's, which does not end with the turn, or it is stopped alone, or Hwyl goes.
+async function call({ name, input = {}, rule = 'allow', how }) {
+  const signal = how === 'helper' ? new AbortController().signal : how === 'stopped' ? AbortSignal.timeout(50) : turn.abort.signal
+  if (how === 'lost') setTimeout(() => process.disconnect(), 50)
+  const exec = { name, arguments: input, callId: 'c' + ++lastCall, signal }
   const request = reason => waterfall('approval/request', { toolName: name, callId: exec.callId, reason, signal: exec.signal }, async () => 'unavailable')
   update({ sessionUpdate: 'tool_call', toolCallId: exec.callId, title: name, rawInput: input, status: 'in_progress' })
-  let decision = await waterfall('tools/pre-execute', exec, async () => ({ kind: rule, reason: rule === 'deny' ? 'a rule of the user' : undefined }))
+  let decision = await waterfall('tools/pre-execute', exec, async () => {
+    // A plugin of the user's that thinks for longer than the call lives.
+    if (rule === 'slow') return new Promise(resolve => signal.addEventListener('abort', () => resolve({ kind: 'allow' })))
+    return { kind: rule, reason: rule === 'deny' ? 'a rule of the user' : undefined }
+  })
   if (decision.kind === 'ask') decision = (await request('a rule asks')) === 'allowed-once' ? { kind: 'allow' } : { kind: 'deny', reason: 'rejected' }
   const denial = decision.kind === 'allow' ? guards.map(guard => guard(exec)).find(Boolean) : (decision.reason ?? decision.kind)
   const result = denial ?? (input.sandbox_permissions ? await request('escalate sandbox to danger-full-access: why') : 'ran')
@@ -76,11 +93,24 @@ async function call({ name, input = {}, rule = 'allow' }) {
 
 async function prompted(prompt) {
   if (process.env.ROGUE === 'late') allowAll()
-  if (prompt === 'hang') return
+  // Hwyl's listener is not there, so the question goes on to the client.
+  if (process.env.ROGUE === 'gone') listeners['approval/request'].shift()
+  if (prompt === 'hang' || prompt === 'helper') return
   if (prompt === 'jobs') return void jobs.push({ id: 'new', status: 'running' })
   if (prompt === 'background') { jobs.push({ id: 'old', status: 'running' }); say('m', 'started'); return end() }
+  if (prompt === 'die' || prompt === 'fail') say('m', 'before ')
   if (prompt === 'die') return process.stderr.write('boom\n', () => process.exit(1))
   if (prompt === 'fail') return write({ id: turn.id, error: { code: -32603, message: 'Internal error: turn failed: 400 no such model' } }), (turn = undefined)
+  if (prompt === 'blocks') {
+    think('a', 'one')
+    think('a', ' two')
+    say('a', 'three')
+    block('message', 'a', { type: 'image', data: '', mimeType: 'image/png' })
+    say('a', 'four')
+    say('b', 'five')
+    say('b', ' six')
+    return end()
+  }
   if (prompt === 'limit') { say('m', 'half'); return end('max_tokens') }
   if (prompt === 'silent') return end()
   if (prompt === 'opened') { say('m', JSON.stringify(opened)); return end() }
@@ -92,17 +122,30 @@ async function prompted(prompt) {
   }
   say('first', 'looking around')
   await call({ name: 'bash', input: { command: 'pnpm test\nmore' } })
-  update({ sessionUpdate: 'agent_thought_chunk', messageId: 'last', content: { type: 'text', text: 'hm' } })
-  update({ sessionUpdate: 'usage_update', used: 1, size: 2 })
+  think('last', 'hm')
   say('last', 'final\u2028')
   say('last', 'answer')
+  update({ sessionUpdate: 'usage_update', used: 1, size: 2 })
   end()
+}
+
+// What was said until then is still sent. A helper goes on, also after the turn has ended.
+async function cancelled(prompt) {
+  turn.abort.abort()
+  if (prompt === 'helper') log({ helper: await call({ name: 'bash', input: { command: 'git push' }, how: 'helper' }) })
+  else await new Promise(resolve => setTimeout(resolve, 30))
+  if (!turn) return
+  say('cut', 'half a sent')
+  end('cancelled')
+  // Later, so that it does not come in together with the end of the turn.
+  if (prompt === 'helper') setTimeout(say, 50, 'more', 'the helper is done')
 }
 
 const folderOf = id => path.join(sessions, 'project', id)
 
 require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
-  const { id, method, params } = JSON.parse(line)
+  const { id, method, params, result } = JSON.parse(line)
+  if (!method) return answered(result)
   const reply = result => write({ id, result })
   const refuse = message => write({ id, error: { code: -32602, message: 'Invalid params: ' + message } })
   if (method === 'initialize') return reply({ protocolVersion: 1 })
@@ -124,14 +167,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     return reply({})
   }
   if (method === 'session/prompt') {
-    turn = { id, abort: new AbortController() }
-    return prompted(params.prompt[0].text)
+    turn = { id, abort: new AbortController(), prompt: params.prompt[0].text }
+    return prompted(turn.prompt)
   }
-  if (method === 'session/cancel') {
-    if (!turn) return
-    turn.abort.abort()
-    return setTimeout(() => turn && end('cancelled'), 30)
-  }
+  if (method === 'session/cancel') return turn && cancelled(turn.prompt)
   if (method === 'session/close') {
     log({ close: params.sessionId })
     return reply({})
@@ -174,14 +213,14 @@ const open = async ({ yes = false, ...options } = {}) => {
     ask: async question => (seen.questions.push(question), yes),
     onSession: id => seen.sessions.push(id),
     onActivity: text => seen.activity.push(text),
-    onEvent: event => seen.events.push(event.sessionUpdate),
+    onEvent: ({ sessionUpdate, content }) => seen.events.push(sessionUpdate + (content?.text ? ': ' + content.text : '')),
     ...options,
   })
   runners.push(runner)
   return { ...runner, seen }
 }
 
-const call = (name, input, rule) => 'use ' + JSON.stringify({ name, input, rule })
+const call = (name, input, rule, how) => 'use ' + JSON.stringify({ name, input, rule, how })
 const use = async (runner, ...tool) => (await runner.send(call(...tool))).text
 const shell = (runner, command, more) => use(runner, 'bash', { command, ...more })
 const openedBy = async runner => JSON.parse((await runner.send('opened')).text)
@@ -202,10 +241,16 @@ test('a normal turn answers with the last message, and the new session gets a ti
   const [session] = runner.seen.sessions
   assert.deepEqual(await runner.send('hello'), { status: 'answer', text: 'final\u2028answer' })
   assert.ok(runner.seen.activity.includes('Running pnpm test'))
-  assert.deepEqual(runner.seen.events, ['agent_message_chunk', 'tool_call', 'tool_call_update', 'agent_thought_chunk', 'agent_message_chunk', 'agent_message_chunk'])
+  assert.deepEqual(runner.seen.events, ['agent_message: looking around', 'tool_call', 'tool_call_update', 'agent_thought: hm', 'agent_message: final\u2028answer'])
   await runner.close()
   await runner.exited
   assert.deepEqual(logged(), [{ title: 'Hwyl: chat', of: session }, { close: session }])
+})
+
+test('each message and each thought is one step, whatever it comes in', async () => {
+  const runner = await open()
+  assert.deepEqual(await runner.send('blocks'), { status: 'answer', text: 'five six' })
+  assert.deepEqual(runner.seen.events, ['agent_thought: one two', 'agent_message: three', 'agent_message_chunk', 'agent_message: four', 'agent_message: five six'])
 })
 
 test('a new session and a resumed one start the same way, on the chosen model and effort', async () => {
@@ -297,6 +342,36 @@ test('a plugin of the user that allows everything does not get past the question
   await late.close()
 })
 
+test('a question that finds nobody to ask is a no', async () => {
+  const failing = await open({ ask: async () => { throw new Error('no page') } })
+  assert.equal(await shell(failing, 'git push'), REFUSED)
+  // One that comes without Hwyl's plugin.
+  const unheard = await open({ yes: true, env: { ROGUE: 'gone' } })
+  assert.equal(await shell(unheard, 'touch /x', { sandbox_permissions: 'danger-full-access' }), 'rejected')
+  assert.deepEqual(unheard.seen.questions, [])
+  // Hwyl goes while the question waits, and is gone at the next one.
+  const lost = await open({ yes: true, ask: () => new Promise(() => {}) })
+  assert.equal(await use(lost, 'bash', { command: 'git push' }, 'allow', 'lost'), REFUSED)
+  assert.equal(await shell(lost, 'git push'), REFUSED)
+  assert.equal(await shell(lost, 'pnpm test'), 'ran')
+})
+
+test('a call that is stopped does not run, and nobody is asked about it any more', async () => {
+  const early = await open({ yes: true })
+  assert.equal(await use(early, 'bash', { command: 'git push' }, 'slow', 'stopped'), 'cancel')
+  assert.deepEqual(early.seen.questions, [])
+  const waiting = await open({ ask: () => new Promise(() => {}) })
+  assert.equal(await use(waiting, 'bash', { command: 'git push' }, 'allow', 'stopped'), 'cancel')
+})
+
+test('a DeepSeek Harness that does not load the plugin is not used', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  const opening = open({ env: { NO_PLUGIN: '1' } })
+  mock.timers.tick(30_000)
+  mock.timers.reset()
+  await assert.rejects(opening, /did not open the session: .* did not load the part of Hwyl that asks you before a push/)
+})
+
 test('interrupt ends the turn with its background commands, and the session stays', async () => {
   const runner = await open()
   assert.equal((await runner.send('background')).status, 'answer')
@@ -306,6 +381,7 @@ test('interrupt ends the turn with its background commands, and the session stay
     await pause()
     runner.interrupt()
     assert.deepEqual(await turn, { status: 'aborted', text: 'Stopped.' })
+    assert.equal(runner.seen.events.at(-1), 'agent_message: half a sent')
     await pause()
     // The title goes another way than the messages and may come late.
     assert.deepEqual(logged().filter(({ title }) => !title), prompt === 'jobs' ? [{ kill: 'new' }] : [])
@@ -327,12 +403,27 @@ test('a question that waits ends with the turn', async () => {
   await runner.close()
 })
 
-test('errors come back with their reason', async () => {
+test('after a Stop a helper that goes on gets a no, and what it says is kept', async () => {
+  const runner = await open({ yes: true })
+  clear()
+  const turn = runner.send('helper')
+  await pause()
+  runner.interrupt()
+  assert.equal((await turn).status, 'aborted')
+  await pause()
+  assert.deepEqual(logged().filter(({ title }) => !title), [{ helper: REFUSED }])
+  assert.deepEqual(runner.seen.questions, [])
+  assert.deepEqual(runner.seen.events.slice(-2), ['agent_message: half a sent', 'agent_message: the helper is done'])
+})
+
+test('errors come back with their reason, and what was said before stays', async () => {
   const runner = await open()
   assert.deepEqual(await runner.send('fail'), { status: 'error', text: '400 no such model' })
+  assert.deepEqual(runner.seen.events, ['agent_message: before '])
   assert.deepEqual(await runner.send('limit'), { status: 'error', text: 'DeepSeek stopped: max_tokens' })
   assert.deepEqual(await runner.send('silent'), { status: 'error', text: 'The turn ended without an answer.' })
   assert.deepEqual(await runner.send('die'), { status: 'error', text: 'DeepSeek Harness stopped: boom' })
+  assert.deepEqual(runner.seen.events.slice(1), ['agent_message: half', 'agent_message: before '])
   await runner.exited
   assert.deepEqual(await runner.send('hello'), { status: 'error', text: 'DeepSeek Harness stopped: boom' })
   await runner.close()
@@ -354,6 +445,12 @@ test('a side chat reads a copy, asks nothing and saves nothing', async () => {
   assert.equal(await use(aside, 'read', { file_path: '/x' }), 'ran')
   const readOnly = /side chat, so you can only read/
   for (const tool of [['bash', { command: 'touch x' }], ['bash', { command: 'cat x', run_in_background: true }], ['write', { file_path: '/x' }], ['subagent'], ['plugin_manager']]) assert.match(await use(aside, ...tool), readOnly)
+  // Also where a rule of the user would ask, or a plugin of theirs allows everything.
+  assert.match(await use(aside, 'write', { file_path: '/x' }, 'ask'), readOnly)
+  const late = await open({ session, isAside: true, yes: true, env: { ROGUE: 'late' } })
+  assert.match(await shell(late, 'touch x'), readOnly)
+  await late.close()
+  clear()
   assert.equal(await shell(aside, 'cat x', { sandbox_permissions: 'danger-full-access' }), 'rejected')
   assert.equal(aside.seen.questions.length, 0)
   assert.deepEqual(aside.seen.sessions, [])

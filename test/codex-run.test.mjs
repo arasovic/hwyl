@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
@@ -8,15 +8,25 @@ import { fileURLToPath } from 'node:url'
 
 // Stands in for "codex app-server". The prompt of a turn picks what it does.
 const FAKE = String.raw`#!/usr/bin/env node
+if (process.argv[2] !== 'app-server') process.exit(2)
 const say = message => process.stdout.write(JSON.stringify(message) + '\n')
 let buffer = ''
 let opened
 let waiting
+let isExperimental
 const note = (method, params) => say({ method, params: { threadId: 't1', ...params } })
 const done = (status = 'completed') => note('turn/completed', { turn: { id: 'u1', status, error: null } })
 const message = (text, phase) => note('item/completed', { item: { type: 'agentMessage', text, phase } })
 function handle({ id, method, params, result, error }) {
   if (!method) return waiting(result ?? error)
+  if (method === 'initialize') isExperimental = params.capabilities?.experimentalApi
+  if (method === 'thread/queue/add') {
+    const { threadId, input, clientUserMessageId } = params
+    if (!isExperimental) return say({ id, error: { message: method + ' requires experimentalApi capability' } })
+    if (threadId !== 't1') return say({ id, error: { message: 'no rollout found for thread id ' + threadId } })
+    require('node:fs').writeFileSync(process.argv[1] + '.queued', JSON.stringify({ args: process.argv.slice(2), text: input[0].text }))
+    return say({ id, result: { queuedSubmission: { id: 'q1', input, clientUserMessageId } } })
+  }
   if (method === 'hooks/list') {
     const command = JSON.parse(/command=("(?:[^"\\]|\\.)*")/.exec(process.argv[4])[1])
     return say({ id, result: { data: [{ hooks: process.env.NO_HOOKS ? [] : [{ key: 'ours', source: 'sessionFlags', command, currentHash: 'h1' }] }] } })
@@ -72,6 +82,7 @@ chmodSync(fake, 0o755)
 after(() => rmSync(dirname(fake), { recursive: true }))
 process.env.CODEX_APP_RUNTIME_CLI_PATH = fake
 process.env.CLAUDECODE = '1'
+const { push } = await import('../connectors/codex/codex.mjs')
 const { isInstalled, run } = await import('../connectors/codex/run.mjs')
 
 const open = async ({ yes = false, ...options } = {}) => {
@@ -119,6 +130,14 @@ test('a new session and a resumed one get the same policy', async () => {
   await assert.rejects(open({ env: { NO_HOOKS: '1' } }), /could not ask you before a push/)
 })
 
+test('a message to a joined chat arrives as it is, and no other user of the computer can read it', async () => {
+  for (const text of ['hello', '- a list\n- of two\n\n"$HOME" `x`', '--message', 'one\u2028line']) {
+    await push('t1', text)
+    assert.deepEqual(JSON.parse(readFileSync(fake + '.queued', 'utf8')), { args: ['app-server'], text })
+  }
+  await assert.rejects(push('gone', 'hello'), /^Error: Codex did not take the message: no rollout found for thread id gone$/)
+})
+
 test('the hook marks risky commands, and the mark stays out of the question', async () => {
   const hook = command => spawnSync(process.execPath, [fileURLToPath(new URL('../connectors/codex/hook.mjs', import.meta.url)), 'run'], { input: JSON.stringify({ tool_input: { command, workdir: '/x' } }), encoding: 'utf8' }).stdout
   assert.equal(hook('git status'), '')
@@ -139,6 +158,10 @@ test('only risky commands are asked, answered yes and no', async () => {
     assert.deepEqual(runner.seen.questions.map(question => question.command), ['ls && git push', 'git checkout .'])
     assert.match((await runner.send(command("/bin/zsh -lc 'pnpm test'"))).text, /"accept"/)
     assert.equal(runner.seen.questions.length, 2)
+    // The network is asked about whatever the command says.
+    assert.match((await runner.send(request('item/commandExecution/requestApproval', { command: "/bin/zsh -lc 'curl x.dev'", networkApprovalContext: { host: 'x.dev' } }))).text, decision)
+    const { title, detail } = runner.seen.questions[2]
+    assert.deepEqual([title, detail], ['Codex wants to use the network', 'Network access to x.dev\ncurl x.dev'])
     await runner.close()
   }
 })

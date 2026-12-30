@@ -163,6 +163,10 @@ async function leave($: EngineInterface) {
   await $.fs.remove(`${r.dir}/members/${r.member.id}.json`)
 }
 
+// Whether a person typed all of a turn. Prompts that waited together can come as one, and a background turn can name the same words.
+const isTyped = (text: string, typed: string[]) =>
+  !!text.trim() && ![...typed].sort((a, b) => b.length - a.length).reduce((rest, t) => rest.replace(t, () => ''), text).trim()
+
 const status = ({ current, isWaiting }: HwylRoom) => {
   const [asker = ''] = current?.reply.to[0]?.split('-') ?? []
   return `hwyl · ${current ? `answering ${asker === 'user' ? 'you' : label(asker)}` : isWaiting ? 'waiting for you' : 'listening'}`
@@ -217,12 +221,9 @@ export const register: Register = on => {
     if (current && !current.turnId && e.text.includes(`[Hwyl ${current.id}]`)) {
       await update($, room, x => (x ? { ...x, current: { ...current, turnId: e.turnId } } : x))
       await update($, guard, () => !current.isUser)
-    } else if (r) {
-      const seen = typed.findIndex(t => t !== '' && e.text.includes(t))
-      if (seen >= 0) {
-        typed = typed.filter((_, i) => i !== seen)
-        await update($, guard, () => false)
-      }
+    } else if (r && isTyped(e.text, typed)) {
+      typed = typed.filter(t => !e.text.includes(t))
+      await update($, guard, () => false)
     }
     return next(e)
   })
@@ -237,8 +238,8 @@ export const register: Register = on => {
     return result
   })
 
-  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    if (!isRisky(e.command) || !(await read($, guard))) return next(e)
+  on('tool.call', { tool: ['Bash', 'Monitor'] }, async ($, e, next) => {
+    if (!isRisky(String((e as { command?: unknown }).command)) || !(await read($, guard))) return next(e)
     return { deny: DENY }
   }).catch(($, e, next) => (next.called || !isRisky(String((e as { command?: unknown }).command)) ? next(e) : { deny: DENY }))
 

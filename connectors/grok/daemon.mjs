@@ -1,5 +1,5 @@
 // The Grok Build app runs its agents in a host process of its own and talks to it over a socket that only the user can
-// open. Hwyl talks to it over the same socket, as one more window: the connector to reach a chat, and the gate to learn
+// open. Hwyl talks to it over the same socket, as one more window: grok.mjs to reach a chat, and joined.mjs to learn
 // which chat a subagent works for.
 import http2 from 'node:http2'
 import { connect } from 'node:net'

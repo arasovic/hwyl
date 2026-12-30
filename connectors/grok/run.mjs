@@ -1,5 +1,5 @@
-// Runs the Grok CLI, one process for each session, and talks ACP with it. Each process gets Hwyl's hook (cli-gate.mjs) as
-// a plugin of its own. The user's settings stay in force, but they do not decide alone what runs. The chats of the Grok
+// Runs the Grok CLI, one process for each session, and talks ACP with it. Each process gets Hwyl's hook (gate.mjs) as a
+// plugin of its own. The user's settings stay in force, but they do not decide alone what runs. The chats of the Grok
 // Build app are another matter, see grok.mjs.
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -9,10 +9,11 @@ import { basename, delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { connect } from '../../lib/acp.mjs'
+import { cleanEnv } from '../../lib/marks.mjs'
 import { ONLY_READ } from '../../lib/reading.mjs'
-import { isReadingCall, questionOf, toolQuestion } from './cli-gate.mjs'
+import { isReadingCall, questionOf, toolQuestion } from './gate.mjs'
 
-const GATE = fileURLToPath(new URL('./cli-gate.mjs', import.meta.url))
+const GATE = fileURLToPath(new URL('./gate.mjs', import.meta.url))
 const LIMIT_MS = 30_000
 const CLOSE_MS = 7000
 // How long the hook may take. Past it, Grok does not run the call.
@@ -27,8 +28,8 @@ const NO_GATE = 'Grok did not load the part of Hwyl that asks you before a push.
 const REFUSED = 'The user did not allow this.'
 const LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 const GO_ON = 'Your helpers have ended. Do what is left of the last message, then give your answer to it.'
-// What a session around Hwyl leaves behind.
-const PARENT_MARKS = /^(GROK_(SESSION_ID|WORKSPACE_ROOT|HOOK_EVENT|HOOK_NAME|PLUGIN_ROOT|PLUGIN_DATA)|CURSOR_(AGENT|CONVERSATION_ID)|CODEX_(THREAD_ID|SESSION_ID)|CLAUDECODE|CLAUDE_CODE_(SESSION_ID|ENTRYPOINT|CHILD_SESSION)|CLAUDE_PROJECT_DIR|PI_SESSION_(ID|FILE)|COPILOT_AGENT_SESSION_ID|DSH_SESSION_ID|ANTIGRAVITY_CONVERSATION_ID|AI_AGENT)$/
+// What else a session of the Grok CLI around Hwyl leaves behind.
+const PARENT_MARKS = /^(GROK_(SESSION_ID|WORKSPACE_ROOT|HOOK_EVENT|HOOK_NAME|PLUGIN_ROOT|PLUGIN_DATA)|CLAUDE_PROJECT_DIR)$/
 // What the home of a side chat takes from the user's: settings as copies, what is only read as links. No sessions.
 const COPIED = ['AGENTS.md', 'agent_id', 'config.toml', 'disabled-hooks', 'hooks-paths', 'lsp.json', 'managed_config.sig.json', 'managed_config.toml', 'requirements.toml', 'sandbox.toml', 'settings.json', 'team_hooks.json', 'team_hooks.sig.json', 'trusted_folders.toml']
 const LINKED = ['agents', 'auth-xai-subscription-token.json', 'bin', 'bundled', 'hooks', 'installed-plugins', 'mcp_credentials.json', 'personas', 'plugins', 'roles', 'rules', 'skills']
@@ -53,8 +54,6 @@ function cliPath() {
 
 export const isInstalled = () => !!cliPath()
 
-const ownEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !PARENT_MARKS.test(name)))
-
 // A side chat resumes a copy of the session in a home of its own, so the session stays as it is.
 function copyHome(session, folder) {
   const own = home()
@@ -66,8 +65,9 @@ function copyHome(session, folder) {
     const place = existsSync(sessions) && readdirSync(sessions).map(project => join(project, session)).find(place => existsSync(join(sessions, place)))
     if (!place) throw new Error('Grok has not saved this conversation, so there is nothing to copy')
     const copy = join(folder, 'sessions', place)
-    cpSync(join(sessions, place), copy, { recursive: true, filter: path => !path.endsWith('.lock') })
-    // The agent may be writing right now, and half a line would make the copy unreadable.
+    // Grok may be writing right now. A file that it is about to rename can be gone before it is copied.
+    cpSync(join(sessions, place), copy, { recursive: true, filter: path => !/\.(lock|tmp)$/.test(path) })
+    // Half a line would make the copy unreadable.
     for (const name of readdirSync(copy).filter(name => name.endsWith('.jsonl'))) {
       const text = readFileSync(join(copy, name), 'utf8')
       writeFileSync(join(copy, name), text.slice(0, text.lastIndexOf('\n') + 1))
@@ -104,13 +104,14 @@ function start({ cwd, env, session, isAside, onRequest, onNotification }) {
   // Without GROK_AUTO_WAKE=0, a helper that ends starts a turn whose answer reaches nobody.
   const own = { GROK_DISABLE_AUTOUPDATER: '1', GROK_AUTO_WAKE: '0' }
   // A shared leader process would not load the plugin of this one.
-  const child = spawn(command, ['agent', '--no-leader', '--plugin-dir', plugin, 'stdio'], { cwd, env: { ...ownEnv(), ...env, ...own, ...copied } })
+  const child = spawn(command, ['agent', '--no-leader', '--plugin-dir', plugin, 'stdio'], { cwd, env: { ...cleanEnv(PARENT_MARKS), ...env, ...own, ...copied } })
   const acp = connect(child, { name: 'Grok', onRequest, onNotification })
   return {
     ...acp,
     exited: acp.exited.then(drop),
     kill: () => child.kill('SIGKILL'),
     hooks: join(plugin, 'hooks'),
+    // Grok does not load the hook for a client that declares "x.ai/folderTrust".
     hello: () => acp.request('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'hwyl', version: '1' } }),
   }
 }

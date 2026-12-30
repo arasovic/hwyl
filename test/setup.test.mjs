@@ -48,7 +48,8 @@ test('the package has all that git has of the parts it needs, and works from whe
   const npm = (...args) => execFileSync('npm', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   const [{ filename, files }] = Object.values(JSON.parse(npm('pack', '--json', '--pack-destination', root)))
   const tracked = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '.claude-plugin', 'bin', 'connectors', 'lib', 'page'], { cwd: repo, encoding: 'utf8' }).trim().split('\n')
-  const needed = tracked.filter(path => !/(^|\/)(tests\/|tsconfig\.json$)/.test(path))
+  // Git lists a file that was moved or removed until that is committed.
+  const needed = tracked.filter(path => existsSync(join(repo, path)) && !/(^|\/)(tests\/|tsconfig\.json$)/.test(path))
   assert.deepEqual(files.map(({ path }) => path).sort(), [...needed, 'LICENSE', 'README.md', 'SECURITY.md', 'package.json'].sort())
 
   const prefix = join(root, 'npm')
@@ -64,7 +65,7 @@ test('the package has all that git has of the parts it needs, and works from whe
   assert.ok(existsSync(ann.at(...DEEPSEEK_SKILL, 'SKILL.md')))
   assert.ok(existsSync(ann.at(...ANTIGRAVITY_SKILL, 'SKILL.md')))
   assert.ok(existsSync(ann.at(...GROK_SKILL, 'SKILL.md')))
-  assert.match(readFileSync(ann.at(...GROK_HOOKS), 'utf8'), /connectors\/grok\/gate\.mjs/)
+  assert.match(readFileSync(ann.at(...GROK_HOOKS), 'utf8'), /connectors\/grok\/joined\.mjs/)
   assert.match(readFileSync(ann.at(...ANTIGRAVITY_HOOKS), 'utf8'), /connectors\/antigravity\/joined\.mjs/)
   assert.ok(existsSync(ann.at(...EXTENSION, 'index.ts')))
   assert.equal(readlinkSync(ann.at(...EXTENSION)), join(folder, 'connectors', 'pi'))

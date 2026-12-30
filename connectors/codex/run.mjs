@@ -3,12 +3,14 @@ import { accessSync, constants } from 'node:fs'
 import { basename, delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { exchange } from '../../lib/exchange.mjs'
+import { cleanEnv } from '../../lib/marks.mjs'
 import { isReading } from '../../lib/reading.mjs'
 import { isRisky } from '../../lib/risky.mjs'
-import { codex } from './codex.mjs'
+import { codex, START } from './codex.mjs'
 import { MARK } from './hook.mjs'
 
-const PARENT_MARKS = /^(CODEX_(THREAD_ID|SESSION_ID|TOOL_CALL_ID|CI|SHELL|SANDBOX\w*|PERMISSION_PROFILE|INTERNAL_ORIGINATOR_OVERRIDE|APP_TOOLS_PIPE_PATH|MCP_PARENT_\w+)|CLAUDECODE|CLAUDE_CODE_(SESSION_ID|ENTRYPOINT|CHILD_SESSION)|PI_SESSION_(ID|FILE)|AI_AGENT)$/
+// What else a session of Codex around Hwyl leaves behind.
+const PARENT_MARKS = /^CODEX_(SANDBOX\w*|INTERNAL_ORIGINATOR_OVERRIDE|APP_TOOLS_PIPE_PATH|MCP_PARENT_\w+)$/
 const CLOSE_MS = 3000
 const TRACED = /^((item|turn)\/(started|completed)|error)$/
 const STDERR_CHARS = 2000
@@ -28,9 +30,6 @@ export const isInstalled = () => codex.includes('/')
   ? executable(codex)
   : (process.env.PATH ?? '').split(delimiter).some(folder => executable(join(folder, codex)))
 
-const ownEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !PARENT_MARKS.test(name)))
-const START = { clientInfo: { name: 'hwyl', title: 'Hwyl', version: '0' }, capabilities: { experimentalApi: true } }
-
 export async function models({ cwd }) {
   const messages = [
     { id: 1, method: 'initialize', params: START },
@@ -38,7 +37,7 @@ export async function models({ cwd }) {
     { id: 2, method: 'model/list', params: { limit: 500 } },
     { id: 3, method: 'config/read', params: { cwd } },
   ]
-  const [{ data }, { config }] = await exchange(codex, ['app-server'], messages, [2, 3], ({ id, result, error }) => ({ id, result, error: error?.message }), { env: ownEnv() })
+  const [{ data }, { config }] = await exchange(codex, ['app-server'], messages, [2, 3], ({ id, result, error }) => ({ id, result, error: error?.message }), { env: cleanEnv(PARENT_MARKS) })
   const list = data.filter(({ hidden }) => !hidden)
   const model = config.model ?? list.find(({ isDefault }) => isDefault)?.model
   return {
@@ -80,7 +79,7 @@ function promptForTools(config) {
 
 export async function run({ cwd, session, isAside, title, model, effort, instructions, env = {}, ask, onSession, onActivity, onEvent }) {
   const command = HOOK + (isAside ? ' aside' : ' run')
-  const child = spawn(codex, ['app-server', '-c', settingOf(command)], { cwd, env: { ...ownEnv(), ...env } })
+  const child = spawn(codex, ['app-server', '-c', settingOf(command)], { cwd, env: { ...cleanEnv(PARENT_MARKS), ...env } })
   const requests = new Map()
   const tools = new Map()
   let lastId = 0
@@ -123,8 +122,8 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
       if (isAside) return { decision: !networkApprovalContext && script && isReading(script) ? 'accept' : 'decline' }
       const texts = [command, script, ...(commandActions ?? []).map(action => action.command)]
       if (command && !networkApprovalContext && !texts.some(text => text && isRisky(text))) return { decision: 'accept' }
-      const detail = script || reason || 'Network access to ' + networkApprovalContext?.host
-      const yes = await allowed({ command: script, title: command ? 'Codex wants to run a command' : 'Codex wants to use the network', detail })
+      const detail = [networkApprovalContext && 'Network access to ' + networkApprovalContext.host, script || reason].filter(Boolean).join('\n')
+      const yes = await allowed({ command: script, title: networkApprovalContext ? 'Codex wants to use the network' : 'Codex wants to run a command', detail })
       return { decision: yes ? 'accept' : 'decline' }
     },
     'item/fileChange/requestApproval': () => ({ decision: isAside ? 'decline' : 'accept' }),

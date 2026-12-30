@@ -134,17 +134,20 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   async function allows(request) {
     if (!hooked || turn?.stopped) return false
     const { kind, toolCallId, toolName, serverName, toolArgs, args, ...rest } = request
-    // A hook wants a person to decide: ours, or one of the user's.
-    const isQuestion = kind === 'hook' || questions.has(toolCallId)
+    const { managedApprovalRequired: isRule, requestSandboxBypass: isEscape } = rest
+    // Copilot wants a person to decide: for our hook, for a rule of the user's company, or to leave its sandbox.
+    const isQuestion = questions.has(toolCallId) || isRule || isEscape
     const command = kind === 'shell' ? request.fullCommandText : SHELLS.has(toolName) ? toolArgs?.command : undefined
     if (isAside) return !isQuestion && (kind === 'read' || kind === 'url' || (kind === 'shell' && isReading(command)))
     const isText = typeof command === 'string'
     const isRiskyCommand = isText && isRisky(command)
     if (!isQuestion && (['read', 'write', 'url'].includes(kind) || (kind === 'shell' && isText && !isRiskyCommand))) return true
     const tool = [serverName, toolName].filter(Boolean).join(' ') || kind
+    const title = isEscape ? 'Copilot wants to leave its sandbox' : 'Copilot wants to ' + (isRiskyCommand ? 'run a command' : 'use ' + tool)
+    // A rule wants a person each time. Without a tool the page offers no "always".
     const question = isRiskyCommand
-      ? { command, title: 'Copilot wants to run a command', detail: command }
-      : { tool, title: 'Copilot wants to use ' + tool, detail: (isText ? command : JSON.stringify(toolArgs ?? args ?? rest)).slice(0, DETAIL_CHARS) }
+      ? { command, title, detail: command }
+      : { tool: isRule ? undefined : isEscape ? 'sandbox' : tool, title, detail: (isText ? command : JSON.stringify(toolArgs ?? args ?? rest)).slice(0, DETAIL_CHARS) }
     try {
       return (await ask(question)) === true
     } catch {

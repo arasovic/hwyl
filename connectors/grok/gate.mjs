@@ -1,75 +1,51 @@
-// Hwyl's hook before a shell command or an MCP call of a Grok chat. In a chat that is in Hwyl, what is risky and every MCP
-// call wait for the user's OK on Hwyl's page, also what the app otherwise runs by itself. When Hwyl cannot ask, "ask" makes
-// Grok ask about a command in the app. It cannot ask about an MCP call from a hook, so that goes on as the app has it, or
-// does not run while a message from Hwyl is being answered. A chat that is not in Hwyl, and all else in one that is, goes
-// on as the app has it. "hwyl setup" adds this to the user's hooks. Grok starts it as:
-//   node gate.mjs <Hwyl's folder> <seconds to wait>
-// Grok lets a command run when a hook fails, unless its entry says otherwise, so each failure here ends in "ask".
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+// The hook that the Grok CLI runs before each tool of a session that Hwyl keeps, and what it shares with run.mjs: which
+// call needs the user. Its "ask" sends a call to a person also where the user's settings would let it run by itself.
+import { homedir } from 'node:os'
+import { basename, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-import { askPage, isAnswering, isHwylMessage } from '../../lib/gate.mjs'
+import { isInside } from '../../lib/inside.mjs'
+import { isReading, ONLY_READ } from '../../lib/reading.mjs'
 import { isRisky } from '../../lib/risky.mjs'
-import { call } from './daemon.mjs'
 
-const LOOKUP_MS = 5_000
 const DETAIL_CHARS = 2000
+const SHELLS = new Set(['run_terminal_command', 'monitor'])
+const EDITS = new Set(['write', 'search_replace', 'hashline_edit'])
+// The tools that change nothing.
+const READS = new Set('read_file list_dir grep web_search web_fetch search_tool get_command_or_subagent_output scheduler_list'.split(' '))
+// The others that need no question: they stay inside the session, or what they start is judged call by call.
+const SAFE = new Set([...READS, ...'todo_write kill_command_or_subagent spawn_subagent enter_plan_mode exit_plan_mode ask_user_question'.split(' ')])
 
-// Without the seconds this was started by the entry of an older Hwyl, which Grok stops long before a user answers.
-const [home, seconds] = process.argv.slice(2)
-const isMember = id => /^[\w-]+$/.test(id ?? '') && existsSync(join(home, 'members', `grok-${id}.json`))
+// From what is in here git or Grok can run a program. Grok also takes the hooks and servers that were made for other tools.
+const GUARDED = /^(\.git|\.grok|\.claude|\.cursor|\.mcp\.json)$/i
 
-// The member a call belongs to: the chat itself, or the one a subagent works for. Nothing when it is not in Hwyl, and ''
-// when that cannot be told. A subagent has a chat id of its own, and its calls name the agent above it.
-async function memberOf({ conversation_id: conversation, session_id: session, parent_agent_id: above }) {
-  const own = [conversation, session, above].find(isMember)
-  if (own) return 'grok-' + own
-  if (!above) return
-  const { sessions = [] } = await call('ListSessions', { parentSessionId: above, allWorkspaces: true }, LOOKUP_MS)
-  const root = sessions.find(chat => chat.sessionId === conversation)?.parent?.rootSessionId
-  // When the app does not say which chat the subagent works for, the user decides.
-  if (!root) return ''
-  if (isMember(root)) return 'grok-' + root
+// In plan mode Grok writes its plan into the folder of the session.
+const isPlan = (file, cwd) => isInside(file, join(process.env.GROK_HOME || join(homedir(), '.grok'), 'sessions'), cwd) && basename(file) === 'plan.md'
+
+export function toolQuestion(tool, input) {
+  // An MCP tool is asked about by its own name, so that "always" covers that one tool.
+  const name = (tool === 'use_tool' && input?.tool_name) || tool || 'an unknown tool'
+  return { tool: name, title: 'Grok wants to use ' + name, detail: JSON.stringify(input ?? {}).slice(0, DETAIL_CHARS) }
 }
 
-const ask = {
-  permission: 'ask',
-  user_message: 'This chat is in Hwyl, so this waits for your OK',
-  agent_message: 'Hwyl asks the user before this runs. When they say no, do not look for another way.',
-}
-const refused = {
-  permission: 'deny',
-  user_message: 'This got no OK on the Hwyl page, so it does not run',
-  agent_message: 'The user did not allow this. Do not look for another way.',
-}
-const off = {
-  permission: 'deny',
-  user_message: 'This chat is in Hwyl, and Hwyl could not ask you about this MCP call, so it does not run. Open Hwyl and try again',
-  agent_message: 'Hwyl could not ask the user about this MCP call. Tell them, and do not look for another way.',
+// A shell command is judged by what it says, an edit by where it goes, and every tool that is not known is asked about.
+export function questionOf(tool, input, project, cwd = project) {
+  const command = SHELLS.has(tool) ? input?.command : undefined
+  if (typeof command === 'string') return isRisky(command) ? { command, title: 'Grok wants to run a command', detail: command } : undefined
+  const isOwnEdit = EDITS.has(tool) && (isInside(input?.file_path, project, cwd, GUARDED) || isPlan(input?.file_path, cwd))
+  if (!SAFE.has(tool) && !isOwnEdit) return toolQuestion(tool, input)
 }
 
-// "Always" on the page counts for one tool of one server.
-function mcpQuestion({ mcp_server_name: server, url, command, tool_name: name, tool_input: input }) {
-  const tool = `${server ?? url ?? command}/${name}`
-  return { tool, title: `Grok wants to use ${tool}`, detail: String(input ?? '').slice(0, DETAIL_CHARS) }
+export const isReadingCall = (tool, input) => (tool === 'run_terminal_command' ? isReading(input?.command) : READS.has(tool))
+
+function decide([mode, project], { toolName, toolInput, cwd }) {
+  if (mode === 'aside') return isReadingCall(toolName, toolInput) ? { decision: 'defer' } : { decision: 'deny', reason: ONLY_READ }
+  return questionOf(toolName, toolInput, project, cwd) ? { decision: 'ask', reason: 'Hwyl asks you' } : { decision: 'defer' }
 }
 
-async function answer() {
-  const input = JSON.parse(readFileSync(0, 'utf8'))
-  const { hook_event_name: step, command = '' } = input
-  // What an MCP tool does is not known. Its "command" is the server's, not one to judge.
-  const isMcp = step === 'beforeMCPExecution'
-  if (!isMcp && (!isRisky(command) || isHwylMessage(command))) return {}
-  const member = await memberOf(input)
-  if (member === undefined) return {}
-  if (!member || !seconds) return isMcp ? off : ask
-  const question = isMcp ? mcpQuestion(input) : { command, title: 'Grok wants to run a command', detail: command }
-  const said = await askPage(home, { member, ...question }, Number(seconds))
-  // Grok's own rules still count after this.
-  if (said === true) return { permission: 'allow' }
-  if (said === false) return refused
-  if (!isMcp) return ask
-  return said === 'lost' || isAnswering(home, member) ? off : {}
+// As a hook it takes the call on stdin. When this fails, Grok does not run the call.
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  let text = ''
+  for await (const chunk of process.stdin.setEncoding('utf8')) text += chunk
+  process.stdout.write(JSON.stringify(decide(process.argv.slice(2), JSON.parse(text))))
 }
-
-process.stdout.write(JSON.stringify(await answer().catch(() => ask)))

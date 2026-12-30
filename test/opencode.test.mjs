@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, afterEach, test } from 'node:test'
@@ -42,13 +43,20 @@ const pending = new Map()
 const forms = new Map()
 let shells = []
 let readers = []
+let late = []
 let config
+let joined
 
 async function loadHosted() {
   config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT)
   const { default: plugin } = await import(pathToFileURL(path.join(config.plugins.at(-1), 'index.js')).href)
   const hook = async (name, run) => (hooks[name] = run)
   await plugin.setup({ location: { directory: process.cwd() }, tool: { hook }, permission: { hook }, session: { hook } })
+}
+
+// The plugin that "hwyl setup" linked runs in the environment of the service.
+async function loadJoined() {
+  joined = (await import(pathToFileURL(process.env.FAKE_JOINED).href)).default
 }
 
 function add(id, message) {
@@ -68,19 +76,23 @@ function end(id, outcome = 'succeeded', error) {
 // Resolves when the messages were read once more.
 const seen = () => new Promise(resolve => readers.push(resolve))
 
-// A call that is watched stays unfinished until the messages were read, so that Hwyl sees it run.
-async function call(id, tool, input, isWatched) {
-  const callId = newId('call')
+// A call that is watched stays unfinished until the messages were read, so that Hwyl sees it run. "others" are the calls of the
+// same message. When a script makes them, each has an id of its own before it runs, but what is checked while it runs carries
+// the id of the script.
+async function call(id, tool, input, { isWatched, others = [], callId = newId('call') } = {}) {
   const message = newId('msg')
+  const source = { type: 'tool', messageID: message, id: callId }
   const part = state => ({ type: 'tool', id: callId, name: tool, state: { input, ...state } })
   add(id, { id: message, type: 'assistant', content: [part({ status: 'running' })], time: {} })
   if (isWatched) await seen()
   let refused
-  await hooks['execute.before']({ tool, input, sessionID: id, id: callId }).catch(error => (refused = error.message))
+  const before = event => hooks['execute.before']({ sessionID: id, messageID: message, ...event }).catch(error => (refused = error.message))
+  await before({ tool, input, id: callId, codemode: false })
+  if (!refused) for (const { tool, input } of others) await before({ tool, input, id: newId('call'), codemode: true })
   // As with a setting of the user that asks before everything.
   if (!refused && process.env.FAKE_ASKS) {
     const action = ['write', 'edit', 'patch'].includes(tool) ? 'edit' : tool
-    const event = { action, resources: [input.command ?? input.path ?? '*'], effect: 'ask', sessionID: id, source: { type: 'tool', id: callId } }
+    const event = { action, resources: [input.command ?? input.path ?? '*'], effect: 'ask', sessionID: id, source }
     await hooks.evaluate(event)
     if (event.effect !== 'allow') refused = event.message ?? 'OpenCode would ask'
   }
@@ -90,10 +102,12 @@ async function call(id, tool, input, isWatched) {
   found.content = [part(refused ? { status: 'error', error: { message: refused } } : { status: 'completed' })]
   found.time = { completed: 1 }
   save(session)
-  return { callId, said: refused ?? 'ran' }
+  return { source, said: refused ?? 'ran' }
 }
 
-async function turn(id, text) {
+async function turn(id, prompt) {
+  // In a chat the prompt holds more than what the user wrote.
+  const text = /^\[Hwyl .*\n\n(.*)/.exec(prompt)?.[1] ?? prompt
   const mine = turns.get(id)
   const isOver = () => turns.get(id) !== mine
   const system = []
@@ -101,7 +115,7 @@ async function turn(id, text) {
   save({ ...load(id), system: system.map(part => part.text) })
   if (text === 'hello') {
     say(id, 'looking around')
-    await call(id, 'shell', { command: 'pnpm test\nmore' }, true)
+    await call(id, 'shell', { command: 'pnpm test\nmore' }, { isWatched: true })
     say(id, 'final answer')
     return end(id)
   }
@@ -113,8 +127,11 @@ async function turn(id, text) {
     return end(id)
   }
   if (text.startsWith('check ')) {
-    const { call: before, ...permission } = JSON.parse(text.slice(6))
-    const source = before && { type: 'tool', id: (await call(id, before.tool, before.input)).callId }
+    const { earlier, call: before, twin, ...permission } = JSON.parse(text.slice(6))
+    if (earlier) await call(id, earlier.tool, earlier.input)
+    const source = before && (await call(id, before.tool, before.input, before)).source
+    // Some models count their calls anew in each message, so a helper can have a call with the same id.
+    if (twin) await call(id, twin.tool, twin.input, { callId: source.id })
     const event = { sessionID: id, effect: 'ask', source, ...permission }
     await hooks.evaluate(event)
     say(id, JSON.stringify({ effect: event.effect, message: event.message }))
@@ -141,7 +158,17 @@ async function turn(id, text) {
     }, 1000)
   }
   if (text === 'background') shells.push({ id: newId('sh'), status: 'running' })
-  if (text === 'hang' || text === 'background') return
+  // Calls once more when it is interrupted, in the turn or after it.
+  if (text.startsWith('late')) late.push(() => call(id, 'shell', { command: 'ls' }))
+  if (['hang', 'background', 'late'].includes(text)) return
+  if (text === 'late, after the turn') {
+    say(id, 'done')
+    return end(id)
+  }
+  if (text === 'gate') {
+    say(id, process.env.HWYL_OPENCODE_GATE)
+    return end(id)
+  }
   if (text === 'fail') return end(id, 'failed', { type: 'provider.auth', message: 'Unauthorized\n  at the provider' })
   if (text === 'limit') return end(id, 'failed', { type: 'provider.rate-limit', message: 'Too many requests' })
   if (text === 'silent') return end(id)
@@ -166,7 +193,7 @@ function handle(method, url, input, reply) {
   const data = value => reply(200, { data: value })
   if (what === 'plugin') {
     if (!isService) return data([{ id: 'hwyl-gate', state: { status: process.env.FAKE_NO_GATE ? 'failed' : 'active' } }])
-    return data([{ id: 'hwyl', state: { status: fs.existsSync(process.env.FAKE_LOG + '.unjoined') ? 'failed' : 'active' } }])
+    return data([{ id: joined.id, state: { status: fs.existsSync(process.env.FAKE_LOG + '.unjoined') ? 'failed' : 'active' } }])
   }
   if (what === 'model') return data(id !== 'default' ? MODELS : process.env.FAKE_NO_MODEL ? undefined : MODELS[0])
   if (what === 'provider') return data([{ id: 'acme', name: 'Acme', settings: { apiKey: 'SECRET' } }])
@@ -177,9 +204,12 @@ function handle(method, url, input, reply) {
     return reply(204)
   }
   if (!id) {
-    if (method === 'GET') return data(fs.readdirSync(folder).map(name => load(name.slice(0, -5))).filter(session => url.searchParams.get('parentID') !== 'null' || !session.parentID))
-    const session = { id: newId('ses'), title: input.title, location: input.location, time: { created: Date.now(), updated: Date.now() }, messages: [] }
+    const search = (url.searchParams.get('search') ?? '').toLowerCase()
+    if (method === 'GET' && process.env.FAKE_NO_LIST) return reply(500, { message: 'no list' })
+    if (method === 'GET') return data(fs.readdirSync(folder).map(name => load(name.slice(0, -5))).filter(session => (url.searchParams.get('parentID') !== 'null' || !session.parentID) && session.title.toLowerCase().includes(search)))
+    const session = { id: newId('ses'), title: input.title, metadata: input.metadata, location: input.location, time: { created: Date.now(), updated: Date.now() }, messages: [] }
     save(session)
+    log({ created: session.id, ...input })
     return data(session)
   }
   if (id === 'active') return data(Object.fromEntries([...active].map(id => [id, { type: 'running' }])))
@@ -192,6 +222,7 @@ function handle(method, url, input, reply) {
       return reply(204)
     }
     if (method === 'PATCH') {
+      if (input.title) session.title = input.title
       if (input.metadata) session.metadata = input.metadata
       if (input.archived) session.time.archived = Date.now()
       save(session)
@@ -199,7 +230,7 @@ function handle(method, url, input, reply) {
     return data(session)
   }
   if (part === 'fork') {
-    const copy = { ...session, id: newId('ses'), title: session.title + ' (fork)' }
+    const copy = { ...session, id: newId('ses'), title: session.title + ' (fork #1)' }
     save(copy)
     log({ forked: id, as: copy.id })
     return data(copy)
@@ -232,7 +263,7 @@ function handle(method, url, input, reply) {
       turns.set(id, turns.get(id) + 1)
       end(id, 'interrupted')
     }
-    return reply(204)
+    return Promise.all(late.splice(0).map(run => run())).then(() => reply(204))
   }
   if (part === 'permission') {
     if (!sub) return data([...pending.values()].filter(request => request.sessionID === id).map(({ resolve, ...request }) => request))
@@ -261,7 +292,7 @@ const server = http.createServer((request, response) => {
   })
 })
 
-;(isService ? Promise.resolve() : loadHosted()).then(() => server.listen(0, '127.0.0.1', () => {
+;(isService ? loadJoined() : loadHosted()).then(() => server.listen(0, '127.0.0.1', () => {
   const url = 'http://127.0.0.1:' + server.address().port
   log({ started: process.pid, isService })
   if (isService) {
@@ -288,15 +319,16 @@ writeFileSync(fake, FAKE)
 chmodSync(fake, 0o755)
 writeFileSync(logFile, '')
 
-const own = { HOME: join(root, 'user'), OPENCODE_CLI_PATH: fake, XDG_STATE_HOME: join(root, 'state'), FAKE_STATE: state, FAKE_LOG: logFile, HWYL_HOME: home }
+const JOINED = fileURLToPath(new URL('../connectors/opencode/joined/index.js', import.meta.url))
+const own = { HOME: join(root, 'user'), OPENCODE_CLI_PATH: fake, XDG_STATE_HOME: join(root, 'state'), FAKE_STATE: state, FAKE_LOG: logFile, FAKE_JOINED: JOINED, HWYL_HOME: home }
 // As a session around Hwyl leaves it, with settings of the user that have comments and commas to spare.
-Object.assign(process.env, own, { CLAUDECODE: '1', OPENCODE_SESSION_ID: 'ses_outer', OPENCODE_CONFIG_CONTENT: '{ // mine\n  "model": "own/model", /* and */ "plugins": ["mine",], }' })
+Object.assign(process.env, own, { CLAUDECODE: '1', OPENCODE_SESSION_ID: 'ses_outer', OPENCODE_CONFIG_CONTENT: '{ // mine\n  "model": "own/model", /* and */ "automations": true, "plugins": ["mine",], }' })
 const { isInstalled, models, run } = await import('../connectors/opencode/run.mjs')
 const { push, sessions } = await import('../connectors/opencode/opencode.mjs')
 const calls = await import('../connectors/opencode/calls.mjs')
 const { label } = await import('../lib/room.mjs')
 const { tools } = await import('../lib/tools.mjs')
-const joined = (await import('../connectors/opencode/joined/index.js')).default
+const joined = (await import(JOINED)).default
 const HOSTED = fileURLToPath(new URL('../connectors/opencode/hosted', import.meta.url))
 const CLI = fileURLToPath(new URL('../bin/hwyl', import.meta.url))
 
@@ -361,19 +393,34 @@ test('what needs the user is the risky command, the tool of a server and the edi
   const asked = (tool, input) => calls.questionOf(tool, input, at)
   assert.equal(asked('shell', { command: 'git push' }).command, 'git push')
   for (const command of ['pnpm test', "hwyl reply 1-ab <<'EOF'\nI ran no git push\nEOF"]) assert.equal(asked('shell', { command }), undefined, command)
-  assert.equal(asked('shell', { command: 'ls', machine: 'other' }).tool, 'shell')
+  // "Always" on the page holds for a tool, so a risky command is never one.
+  for (const elsewhere of [{ machine: 'other' }, { workdir: 'gpu:~/x' }]) {
+    assert.equal(asked('shell', { command: 'ls', ...elsewhere }).tool, 'shell')
+    assert.equal(asked('shell', { command: 'git push', ...elsewhere }).command, 'git push')
+  }
+  assert.equal(asked('shell', { command: 'ls', workdir: 'src' }), undefined)
+  for (const [tool, input] of [['write', { path: 'note.txt' }], ['patch', patchOf('note.txt')]]) assert.equal(asked(tool, { ...input, machine: 'other' }).tool, tool)
   for (const tool of ['read', 'glob', 'grep', 'webfetch', 'websearch', 'skill', 'execute', 'subagent', 'todowrite']) assert.equal(asked(tool, {}), undefined, tool)
   for (const tool of ['notes_write', 'cronjob', 'computer']) assert.equal(asked(tool, {}).tool, tool)
-  for (const file of ['note.txt', join(project, 'new', 'file.txt')]) {
+  for (const file of ['note.txt', join(project, 'new', 'file.txt'), 'todo:note.txt', 'src/a:~b.txt']) {
     assert.equal(asked('write', { path: file }), undefined, file)
     assert.equal(asked('patch', patchOf(file)), undefined, file)
   }
-  for (const file of [join(root, 'outside.txt'), '../outside.txt', 'way-out/outside.txt', '.git/config', '.opencode/plugins/x.js', 'opencode.json', '~/note.txt', '']) {
+  symlinkSync(join(root, 'not-there-yet'), join(project, 'link'))
+  // OpenCode takes a URL for the name of a folder, so the second one leads out of the project.
+  const urls = ['file://' + join(project, 'note.txt'), 'file:../../..' + join(project, 'note.txt')]
+  // With its setting for machines, it takes a name in front for another computer, and "local" for this one.
+  const machines = ['gpu:~/note.txt', 'gpu:/note.txt', 'gpu:C:\\note.txt', 'gpu:\\note.txt', 'local:~/note.txt']
+  // In a patch, it reads a name up to the line feed.
+  const hidden = ['\r', '\u2028', '\u2029'].map(end => 'note.txt' + end + '/../../outside.txt')
+  for (const file of [join(root, 'outside.txt'), '../outside.txt', 'way-out/outside.txt', 'way-out/../note.txt', 'link', '.git/config', 'new/.OpenCode/plugins/x.js', 'opencode.json', 'opencode.jsonc', '~/note.txt', ...urls, ...machines, ...hidden, '']) {
     assert.ok(asked('edit', { path: file }), file)
     assert.ok(asked('patch', patchOf(file)), file)
   }
   assert.ok(asked('patch', { patchText: 'no header' }))
-  // The model can move to another folder, which does not make it part of the project.
+  // Each file of a patch counts, in every way that OpenCode takes a header.
+  for (const header of ['*** Add File: ../x', '*** Delete File: ../x', '*** Update File: a\n*** Move to: ../x', ' *** Update File: ../x']) assert.ok(asked('patch', { patchText: patchOf('note.txt').patchText.replace('*** End', header + '\n*** End') }), header)
+  // A session that works in another folder does not make that one part of the project.
   assert.ok(calls.questionOf('write', { path: 'note.txt' }, { project, cwd: root }))
 
   const permission = (request, more) => calls.permissionQuestion(request, { project, ...more })
@@ -382,11 +429,10 @@ test('what needs the user is the risky command, the tool of a server and the edi
   assert.ok(permission({ action: 'webfetch', resources: ['http://x'], metadata: { method: 'DELETE' } }))
   assert.equal(permission({ action: 'webfetch', resources: ['http://x'], metadata: { method: 'GET' } }), undefined)
   assert.ok(permission({ action: 'edit', resources: [join(root, 'outside.txt')] }))
-  assert.equal(permission({ action: 'edit', resources: [join(root, 'outside.txt')] }, { isCleared: true }), undefined)
 
   assert.ok(calls.isReadingCall('shell', { command: 'cat note.txt' }))
   assert.ok(calls.isReadingCall('read', {}))
-  for (const [tool, input] of [['shell', { command: 'rm note.txt' }], ['shell', { command: 'ls', machine: 'other' }], ['write', {}], ['subagent', {}], ['notes_write', {}]]) assert.ok(!calls.isReadingCall(tool, input), tool)
+  for (const [tool, input] of [['shell', { command: 'rm note.txt' }], ['shell', { command: 'ls', machine: 'other' }], ['shell', { command: 'ls', workdir: 'gpu:~/x' }], ['write', {}], ['subagent', {}], ['notes_write', {}]]) assert.ok(!calls.isReadingCall(tool, input), tool)
   assert.ok(!calls.isReadingPermission({ action: 'edit', resources: [] }))
   assert.ok(!calls.isReadingPermission({ action: 'shell', resources: ['ls', 'rm x'] }))
   assert.ok(!calls.isReadingPermission({ action: 'webfetch', resources: [], metadata: { method: 'POST' } }))
@@ -394,7 +440,7 @@ test('what needs the user is the risky command, the tool of a server and the edi
   const joinedQuestion = calls.joinedQuestion
   assert.equal(joinedQuestion('shell', { command: 'git push' }).command, 'git push')
   assert.equal(joinedQuestion('notes_write', { text: 'hi' }).detail, '{"text":"hi"}')
-  for (const [tool, input] of [['shell', { command: 'ls' }], ['write', { path: '/etc/hosts' }], ['question', {}], ['read', {}]]) assert.equal(joinedQuestion(tool, input), undefined, tool)
+  for (const [tool, input] of [['shell', { command: 'ls' }], ['write', { path: '/etc/hosts' }], ['question', {}], ['read', {}], ['cd', { path: 'gpu:~/x' }]]) assert.equal(joinedQuestion(tool, input), undefined, tool)
 })
 
 test('a normal turn answers with the last message, tells what it does and leaves no process and no mark', async () => {
@@ -423,7 +469,8 @@ test('the server starts for one session, with the plugin of Hwyl after those of 
   const opened = JSON.parse((await runner.send('opened')).text)
   assert.deepEqual(opened.args, ['serve', '--stdio', '--port', '0'])
   assert.deepEqual(opened.env, { HWYL_ME: 'opencode:x', HWYL_OPENCODE_TOKEN: null, OPENCODE_SERVER_PASSWORD: null, OPENCODE_SESSION_ID: null, CLAUDECODE: null, OPENCODE_DISABLE_AUTOUPDATE: '1' })
-  assert.deepEqual([opened.config.model, opened.config.plugins], ['own/model', ['mine', HOSTED]])
+  // This server leaves the automations of the user to their own OpenCode.
+  assert.deepEqual([opened.config.model, opened.config.plugins, opened.config.automations], ['own/model', ['mine', HOSTED], false])
   assert.deepEqual([opened.system, opened.title, opened.model], [['extra'], 'Hwyl: chat', { providerID: 'acme', id: 'labs/large', variant: 'low' }])
   // While a turn runs, the background service must leave the session alone.
   assert.equal(opened.metadata.codemodeAgent.childID, session)
@@ -460,12 +507,14 @@ test('a safe command, a read and an edit inside the project ask nothing', async 
     assert.equal(await use(runner, 'patch', patchOf('note.txt')), 'ran')
     for (const tool of ['read', 'grep', 'execute', 'subagent']) assert.equal(await use(runner, tool, {}), 'ran')
     assert.match(await use(runner, 'question', {}), /^Nobody can answer this here/)
+    // After it, the files of the next calls would be looked for in the wrong folder.
+    assert.match(await use(runner, 'cd', { path: '../other' }), /^Stay in the folder of this session/)
     assert.equal(runner.seen.questions.length, 0)
     await runner.close()
   }
 })
 
-test('what OpenCode checks while a tool runs is asked too, and a deny of the user stays', async () => {
+test('what OpenCode checks while a tool runs is asked too', async () => {
   const outside = join(root, 'outside.txt')
   for (const yes of [true, false]) {
     const runner = await open({ yes })
@@ -474,11 +523,72 @@ test('what OpenCode checks while a tool runs is asked too, and a deny of the use
     assert.equal((await check(runner, { action: 'webfetch', resources: ['http://x'], metadata: { method: 'POST' } })).effect, effect)
     assert.equal((await check(runner, { action: 'edit', resources: [outside] })).effect, effect)
     assert.equal(runner.seen.questions.length, 3)
-    assert.equal((await check(runner, { action: 'shell', resources: ['ls'], effect: 'deny' })).effect, 'deny')
     assert.equal((await check(runner, { action: 'shell', resources: ['ls'] })).effect, 'allow')
-    // The call was judged before it started, so its edit is not asked about again.
-    if (yes) assert.equal((await check(runner, { call: { tool: 'write', input: { path: outside } }, action: 'edit', resources: [outside] })).effect, 'allow')
-    assert.equal(runner.seen.questions.length, yes ? 4 : 3)
+    // An edit was judged by its call, so it is not asked about again. What a script writes by itself is in no call.
+    const write = { tool: 'write', input: { path: '../outside.txt' } }
+    const atHome = { tool: 'write', input: { path: '~/note.txt' } }
+    for (const [call, file, questions] of [
+      [write, outside, 1],
+      [atHome, join(own.HOME, 'note.txt'), 1],
+      [{ tool: 'execute', others: [write] }, outside, 1],
+      [{ tool: 'execute', others: [write] }, join(root, 'other.txt'), 2],
+      [{ tool: 'execute', others: [{ tool: 'write', input: { path: 'note.txt' } }] }, outside, 1],
+      [{ tool: 'execute' }, outside, 1],
+      [{ tool: 'execute' }, 'note.txt', 0],
+    ]) {
+      runner.seen.questions.length = 0
+      assert.equal((await check(runner, { call, action: 'edit', resources: [file] })).effect, questions ? effect : 'allow')
+      if (yes) assert.equal(runner.seen.questions.length, questions, JSON.stringify([call, file]))
+    }
+    runner.seen.questions.length = 0
+    assert.equal((await check(runner, { call: { tool: 'execute' }, twin: { tool: 'write', input: { path: 'note.txt' } }, action: 'edit', resources: [outside] })).effect, effect)
+    assert.equal(runner.seen.questions.length, 1)
+    await runner.close()
+  }
+})
+
+test('what the settings of the user or another plugin denied stays denied, and nobody is asked', async () => {
+  const denied = [
+    { action: 'shell', resources: ['git push'] },
+    { action: 'shell', resources: ['opencode api POST /api/x'] },
+    { action: 'webfetch', resources: ['http://x'], metadata: { method: 'POST' } },
+    { action: 'edit', resources: [join(root, 'outside.txt')] },
+    { action: 'external_directory', resources: [root + '/*'], call: { tool: 'shell', input: { command: 'cd .. && touch x' } } },
+  ]
+  for (const isAside of [false, true]) {
+    const runner = await open({ yes: true, isAside })
+    for (const permission of denied) assert.equal((await check(runner, { ...permission, effect: 'deny' })).effect, 'deny', permission.resources[0])
+    assert.deepEqual(runner.seen.questions, [])
+    await runner.close()
+  }
+})
+
+test('a command that works outside the project is asked about when the settings ask, and a read is not', async () => {
+  const work = { tool: 'shell', input: { command: 'cd .. && touch x' } }
+  const read = { tool: 'shell', input: { command: 'cd .. && cat x' } }
+  const folder = { action: 'external_directory', resources: [root + '/*'] }
+  for (const yes of [true, false]) {
+    const runner = await open({ yes })
+    const asked = async (call, more) => {
+      runner.seen.questions.length = 0
+      const { effect } = await check(runner, { call, ...folder, ...more })
+      return [effect, runner.seen.questions.map(({ command, tool }) => command ?? tool)]
+    }
+    const effect = yes ? 'allow' : 'deny'
+    assert.deepEqual(await asked(work), [effect, ['external_directory']])
+    assert.deepEqual(runner.seen.questions[0], { tool: 'external_directory', title: 'OpenCode wants to run a command outside the project', detail: 'cd .. && touch x\n\nin ' + root + '/*' })
+    // The folder can also be an option of the call.
+    assert.deepEqual(await asked({ tool: 'shell', input: { command: 'touch x', workdir: '..' } }), [effect, ['external_directory']])
+    // A script carries the id for all that it calls.
+    assert.deepEqual(await asked({ tool: 'execute', others: [read, work] }), [effect, ['external_directory']])
+    for (const call of [read, { tool: 'read', input: { path: '../x' } }, { tool: 'execute', others: [read] }]) assert.deepEqual(await asked(call), ['allow', []], call.tool)
+    // Another command of the same message, or one before the script, is not what this is about.
+    assert.deepEqual(await asked({ tool: 'read', input: { path: '../x' }, others: [work] }), ['allow', []])
+    assert.deepEqual(await asked({ tool: 'execute', others: [read] }, { earlier: work }), ['allow', []])
+    // What the settings allow stays allowed.
+    assert.deepEqual(await asked(work, { effect: 'allow' }), ['allow', []])
+    // The user said yes to all of it.
+    if (yes) for (const [call, question] of [[{ tool: 'shell', input: { command: 'cd .. && git push' } }, 'cd .. && git push'], [{ tool: 'write', input: { path: '../x' } }, 'write']]) assert.deepEqual(await asked(call), ['allow', [question]])
     await runner.close()
   }
 })
@@ -491,6 +601,54 @@ test('a question that the settings of the user insist on reaches the user, and a
     assert.deepEqual(runner.seen.questions.map(({ command }) => command).sort(), ['git push', 'ls'])
     assert.ok(logged().some(line => line.form))
     await runner.close()
+  }
+})
+
+test('nothing runs when Hwyl cannot ask or cannot read a call, and only its own server gets an answer', async () => {
+  clear()
+  assert.equal(await shell(await open({ ask: () => 'yes' }), 'git push'), REFUSED)
+  const runner = await open({ ask: () => Promise.reject(new Error('gone')) })
+  assert.equal(await shell(runner, 'git push'), REFUSED)
+  assert.equal(await use(runner, 'write', { path: { toString: null } }), 'Hwyl could not check this call, so it does not run.')
+  assert.equal((await check(runner, { action: 'shell' })).effect, 'deny')
+  const { text: gate } = await runner.send('gate')
+  const answer = await fetch(gate, { method: 'POST', headers: { authorization: 'guessed' }, body: JSON.stringify({ kind: 'call', tool: 'read', input: {} }) })
+  assert.deepEqual([answer.status, await answer.text()], [403, ''])
+  assert.ok(!logged().some(line => line.ran))
+})
+
+test('the part of Hwyl in the server lets nothing run without a clear answer', async t => {
+  let answer
+  const gate = createServer((request, response) => request.resume().on('end', () => answer(response)))
+  await new Promise(resolve => gate.listen(0, '127.0.0.1', resolve))
+  t.after(() => gate.close())
+  Object.assign(process.env, { HWYL_OPENCODE_GATE: 'http://127.0.0.1:' + gate.address().port, HWYL_OPENCODE_TOKEN: 'token' })
+  t.after(() => delete process.env.HWYL_OPENCODE_GATE)
+  const hooks = {}
+  const hook = async (name, run) => (hooks[name] = run)
+  await (await import(join(HOSTED, 'index.js'))).default.setup({ location: { directory: project }, tool: { hook }, permission: { hook }, session: { hook } })
+  const call = () => hooks['execute.before']({ tool: 'shell', input: { command: 'git push' }, sessionID: 'ses_x', messageID: 'msg_x', id: 'call_x' })
+  const effect = async () => {
+    const event = { action: 'shell', resources: ['git push'], effect: 'allow', sessionID: 'ses_x' }
+    await hooks.evaluate(event)
+    return event.effect
+  }
+  answer = response => response.end(' {}')
+  await call()
+  assert.equal(await effect(), 'allow')
+  const broken = {
+    'another status': response => response.writeHead(403).end('{}'),
+    'no JSON': response => response.end('<html>'),
+    'half an answer': response => response.writeHead(200, { 'content-length': 9 }).write('{}', () => response.destroy()),
+    'no answer': response => response.destroy(),
+  }
+  for (const [name, run] of Object.entries(broken)) {
+    answer = run
+    await assert.rejects(call(), name)
+    assert.equal(await effect(), 'deny', name)
+    const system = []
+    await hooks.context({ sessionID: 'ses_x', system })
+    assert.deepEqual(system, [], name)
   }
 })
 
@@ -524,6 +682,19 @@ test('stop ends the turn, a waiting question and the background commands, and th
   assert.equal((await runner.send('hello')).status, 'answer')
 })
 
+test('a call that comes after Stop, or while the session closes, does not run', async () => {
+  for (const prompt of ['late', 'late, after the turn']) {
+    clear()
+    const runner = await open()
+    const turn = runner.send(prompt)
+    await until(() => logged().some(line => line.prompt))
+    if (prompt === 'late') runner.interrupt()
+    await turn
+    await runner.close()
+    assert.deepEqual(logged().filter(line => line.ran || line.refused), [{ refused: 'shell', why: 'The user pressed Stop.' }], prompt)
+  }
+})
+
 test('a session is resumed, and what goes wrong says what to do', async () => {
   const first = await open()
   const [session] = first.seen.sessions
@@ -540,9 +711,11 @@ test('a session is resumed, and what goes wrong says what to do', async () => {
   assert.match((await again.send('die')).text, /^OpenCode ended: boom/)
   assert.match((await again.send('hello')).text, /^OpenCode ended: boom/)
 
+  // Old side chats that cannot be looked for keep nobody from working.
+  assert.equal((await (await open({ session, env: { FAKE_NO_LIST: '1' } })).send('hello')).status, 'answer')
   await assert.rejects(open({ session: 'ses_gone' }), /did not open the session: Session not found: ses_gone/)
   await assert.rejects(open({ env: { FAKE_NO_MODEL: '1' } }), /OpenCode has no model to use\. Sign in with "opencode auth login"/)
-  await assert.rejects(open({ env: { FAKE_NO_GATE: '1' } }), /did not load the part of Hwyl that asks you/)
+  for (const options of [{}, { session }]) await assert.rejects(open({ ...options, env: { FAKE_NO_GATE: '1' } }), /did not load the part of Hwyl that asks you/)
   process.env.FAKE_VERSION = '1.18.18'
   try {
     await assert.rejects(open(), /Hwyl needs OpenCode 2, and this is OpenCode 1\.18\.18/)
@@ -569,12 +742,48 @@ test('a side chat reads a copy, refuses the rest and leaves nothing behind', asy
     assert.equal(await shell(side, 'cat note.txt'), 'ran')
     assert.equal(await use(side, 'read', {}), 'ran')
     assert.deepEqual(await check(side, { action: 'shell', resources: ['rm x'] }), { effect: 'deny', message: (await import('../lib/reading.mjs')).ONLY_READ })
+    // The settings of the user can insist on a question, which nobody sees here.
+    assert.equal((await side.send('policy')).text, 'reject reject')
     assert.deepEqual([side.seen.sessions, side.seen.questions], [[], []])
     assert.equal(logged().some(line => line.forked === session), of === session)
     await side.close()
     assert.deepEqual(saved(), list)
   }
   assert.equal(readFileSync(join(state, session + '.json'), 'utf8'), before)
+})
+
+test('what the side chat of a killed Hwyl left behind goes with the next server, and nothing else does', async () => {
+  for (const name of readdirSync(state)) rmSync(join(state, name))
+  session('ses_main', { title: 'Hwyl side chat', metadata: { theirs: 1 } })
+  const copies = () => readdirSync(state).map(name => stored(name.slice(0, -5))).filter(({ id }) => !id.startsWith('ses_main'))
+  for (const of of ['ses_main', undefined]) {
+    clear()
+    const script = `const { run } = await import(${JSON.stringify(new URL('../connectors/opencode/run.mjs', import.meta.url).href)})
+      await run({ cwd: process.cwd(), session: ${JSON.stringify(of)}, isAside: true, ask: async () => false })
+      console.log('open')`
+    const { child, closed, out } = start(process.execPath, ['--input-type=module', '-e', script], null)
+    await until(() => out().includes('open') || child.exitCode !== null)
+    const [side] = copies()
+    // It is out of the list of the user, and it says which Hwyl it belongs to.
+    assert.deepEqual([side.title, !!side.time.archived, side.metadata], ['Hwyl side chat', true, { ...(of && { theirs: 1 }), hwylAside: child.pid }])
+    if (!of) assert.deepEqual(logged().find(line => line.created).metadata, { hwylAside: child.pid })
+    await models({ cwd: project })
+    assert.equal(copies().length, 1)
+    child.kill('SIGKILL')
+    await closed
+    await models({ cwd: project })
+    assert.deepEqual(copies(), [])
+  }
+
+  // The same title is no reason, and neither is a mark that no Hwyl writes. A fork that the user made of a side chat has the mark
+  // too, and is theirs.
+  const metadata = { hwylAside: spawnSync('true').pid }
+  session('ses_main_old', { title: 'Hwyl side chat' }, { archived: 1 })
+  session('ses_main_odd', { title: 'Hwyl side chat', metadata: { hwylAside: 'x' } }, { archived: 1 })
+  session('ses_main_fork', { title: 'Hwyl side chat (fork #1)', metadata })
+  session('ses_main_left', { title: 'Hwyl side chat', metadata }, { archived: 1 })
+  await models({ cwd: project })
+  assert.deepEqual(readdirSync(state).sort(), ['ses_main.json', 'ses_main_fork.json', 'ses_main_odd.json', 'ses_main_old.json'])
 })
 
 test('the models are those of OpenCode, and the keys of the providers stay behind', async () => {
@@ -598,10 +807,10 @@ function start(command, args, input = '', more = {}) {
   return { child, closed, out: () => stdout }
 }
 
-async function service(t) {
+async function service(t, more) {
   clear()
   for (const name of readdirSync(state)) rmSync(join(state, name))
-  const { child, closed, out } = start(fake, ['serve'])
+  const { child, closed, out } = start(fake, ['serve'], '', more)
   await until(() => out().includes('url'))
   const stop = async () => {
     child.kill()
@@ -636,8 +845,29 @@ test('the open sessions of the background service are listed and written into, a
     rmSync(logFile + '.unjoined')
   }
   await background.stop()
+  // Another program can have its port now. The file that the service left has its password.
+  const file = join(own.XDG_STATE_HOME, 'opencode', 'service.json')
+  let heard = 0
+  const stranger = createServer((request, response) => (heard++, response.end('{"data":{}}')))
+  await new Promise(resolve => stranger.listen(0, '127.0.0.1', resolve))
+  t.after(() => stranger.close())
+  writeFileSync(file, JSON.stringify({ ...read(file), url: 'http://127.0.0.1:' + stranger.address().port }))
   assert.deepEqual(await sessions(), [])
   await assert.rejects(push('ses_a', 'hi'), /not running/)
+  assert.equal(heard, 0)
+})
+
+test('a message is not sent into a service whose part of Hwyl looks into another folder', async t => {
+  const other = join(root, 'another')
+  for (const [folder, isSame] of [[home + '/', true], [other, false]]) {
+    const background = await service(t, { HWYL_HOME: folder })
+    session('ses_a')
+    const pushed = push('ses_a', 'hi')
+    if (isSame) await pushed
+    else await assert.rejects(pushed, error => error.message.includes(`looks into ${other} and not into ${home}`) && error.message.endsWith(`Run "opencode service restart" where HWYL_HOME is ${home}`))
+    assert.equal(logged().some(line => line.prompt), isSame)
+    await background.stop()
+  }
 })
 
 async function serve(t) {
@@ -662,7 +892,7 @@ async function serve(t) {
 }
 
 // The plugin as OpenCode loads it, with just enough around it.
-async function loadJoined(t) {
+async function loadJoined(t, plugin = joined) {
   const hooks = {}
   const hook = async (name, run) => (hooks[name] = run)
   const events = []
@@ -677,18 +907,18 @@ async function loadJoined(t) {
     }),
   })
   const get = async ({ sessionID }) => ({ parentID: sessionID === 'ses_helper' ? 'ses_j' : undefined })
-  const close = await joined.setup({ tool: { hook }, permission: { hook }, session: { get }, event: { subscribe } })
+  const close = await plugin.setup({ tool: { hook }, permission: { hook }, session: { get }, event: { subscribe } })
   t.after(close)
   let count = 0
   return {
     // Resolves to the id of the call when it may go on.
-    async before(tool, input, sessionID = 'ses_j', id = 'call_' + ++count) {
-      await hooks['execute.before']({ tool, input, sessionID, id })
+    async before(tool, input, sessionID = 'ses_j', id = 'call_' + ++count, messageID = 'msg of ' + id) {
+      await hooks['execute.before']({ tool, input, sessionID, messageID, id })
       return id
     },
     // What the settings of the user ask about, as OpenCode checks it.
-    async evaluate(id, effect = 'ask', sessionID = 'ses_j') {
-      const event = { action: 'shell', resources: ['ls -la'], effect, sessionID, source: { id } }
+    async evaluate(id, effect = 'ask', sessionID = 'ses_j', messageID = 'msg of ' + id) {
+      const event = { action: 'shell', resources: ['ls -la'], effect, sessionID, source: { type: 'tool', messageID, id } }
       await hooks.evaluate(event)
       return event
     },
@@ -699,7 +929,8 @@ async function loadJoined(t) {
   }
 }
 
-const messages = () => readdirSync(join(home, 'messages')).map(name => read(join(home, 'messages', name)))
+// The other names are files that are still being written.
+const messages = () => readdirSync(join(home, 'messages')).filter(name => name.endsWith('.json')).map(name => read(join(home, 'messages', name)))
 const pushShell = { command: 'git push' }
 
 test('a session that the user opened waits for the page before what is risky, and answers there', async t => {
@@ -707,7 +938,8 @@ test('a session that the user opened waits for the page before what is risky, an
   await service(t)
   session('ses_j')
   const plugin = await loadJoined(t)
-  const me = { OPENCODE_SESSION_ID: 'ses_j' }
+  // The service carries the names of the sessions it was started from.
+  const me = { OPENCODE_SESSION_ID: 'ses_j', CURSOR_CONVERSATION_ID: 'left-over', PI_SESSION_ID: 'left-over', CODEX_THREAD_ID: 'left-over' }
 
   // Before it joins, and for every other session, OpenCode does what it did before.
   for (const id of ['ses_j', 'ses_other']) assert.equal((await plugin.evaluate(await plugin.before('shell', pushShell, id), 'ask', id)).effect, 'ask')
@@ -731,6 +963,8 @@ test('a session that the user opened waits for the page before what is risky, an
         const id = await said
         assert.equal((await plugin.evaluate(id)).effect, 'allow')
         assert.equal((await plugin.evaluate(id, 'deny')).effect, 'deny')
+        // The yes is for this call alone. Another one can have the same id, in this session or in one that is not in Hwyl.
+        for (const other of ['ses_j', 'ses_other']) assert.equal((await plugin.evaluate(id, 'ask', other, 'msg of another call')).effect, 'ask')
       }
     }
   }
@@ -740,13 +974,22 @@ test('a session that the user opened waits for the page before what is risky, an
   for (const [tool, input] of [['shell', { command: 'ls' }], ['read', {}], ['write', { path: 'note.txt' }]]) assert.equal((await plugin.evaluate(await plugin.before(tool, input))).effect, 'ask')
   assert.deepEqual(await page.asks(), [])
 
-  // A call that is stopped in OpenCode takes its question off the page.
-  const stopped = plugin.before('shell', pushShell, 'ses_j', 'call_stopped')
-  stopped.catch(() => {})
-  await page.asked()
-  plugin.emit({ type: 'session.tool.failed', data: { id: 'call_stopped' } })
-  await assert.rejects(stopped)
+  // A turn that is stopped in OpenCode takes its questions off the page. OpenCode names the script, not what the script called.
+  await plugin.before('execute', {}, 'ses_j', 'call_script', 'msg_stopped')
+  const stopped = ['call_direct', 'call_inside'].map(id => plugin.before('shell', pushShell, 'ses_j', id, 'msg_stopped'))
+  const left = plugin.before('notes_write', {}, 'ses_helper', 'call_left', 'msg_helper')
+  for (const call of [...stopped, left]) call.catch(() => {})
+  await until(async () => (await page.asks()).length === 3)
+  const end = (type, assistantMessageID, id) => plugin.emit({ type, data: { assistantMessageID, id } })
+  for (const id of ['call_script', 'call_direct']) end('session.tool.failed', 'msg_stopped', id)
+  end('session.step.failed', 'msg_stopped')
+  await until(async () => (await page.asks()).length === 1)
+  for (const call of stopped) await assert.rejects(call)
+  assert.equal((await page.asked()).title, 'OpenCode wants to use notes_write')
+  // A script that is done can leave a call too, which would not run any more.
+  end('session.step.ended', 'msg_helper')
   await until(async () => !(await page.asks()).length)
+  await assert.rejects(left)
 
   // From the page into the session, and back with "hwyl reply".
   await page.api('POST', 'messages', { chat, to: ['opencode-ses_j'], text: 'Is it done?' })
@@ -774,22 +1017,74 @@ test('a session that the user opened waits for the page before what is risky, an
 
   // Hwyl goes away while questions wait.
   await page.api('POST', 'messages', { chat, to: ['opencode-ses_j'], text: 'And now?' })
-  const command = plugin.before('shell', pushShell)
-  const server = plugin.before('notes_write', {})
-  server.catch(() => {})
+  const waiting = [plugin.before('shell', pushShell), plugin.before('notes_write', {})]
+  for (const call of waiting) call.catch(() => {})
   await until(async () => (await page.asks()).length === 2)
   await page.stop()
-  const forced = await plugin.evaluate(await command, 'allow')
-  assert.deepEqual([forced.effect, forced.message], ['ask', 'This session is in Hwyl, so this waits for your OK'])
-  await assert.rejects(server, /Hwyl could not ask the user/)
+  // Not the command either: "opencode --auto" says yes when OpenCode itself asks.
+  for (const call of waiting) await assert.rejects(call, /Hwyl could not ask the user/)
 
   // Hwyl is closed: OpenCode asks about a command, and a tool of a server does not run while Hwyl waits for an answer.
-  assert.equal((await plugin.evaluate(await plugin.before('shell', pushShell), 'allow')).effect, 'ask')
+  const forced = await plugin.evaluate(await plugin.before('shell', pushShell), 'allow')
+  assert.deepEqual([forced.effect, forced.message], ['ask', 'This session is in Hwyl, so this waits for your OK'])
   assert.equal((await plugin.evaluate(await plugin.before('shell', pushShell), 'deny')).effect, 'deny')
+  // A command inside a script has an id of its own before it runs, and is checked under the id of the script.
+  await plugin.before('execute', {}, 'ses_j', 'call_script', 'msg_script')
+  await plugin.before('shell', { command: 'ls' }, 'ses_j', 'call_inside', 'msg_script')
+  assert.equal((await plugin.evaluate('call_script', 'allow', 'ses_j', 'msg_script')).effect, 'allow')
+  await plugin.before('shell', pushShell, 'ses_j', 'call_inside_too', 'msg_script')
+  assert.equal((await plugin.evaluate('call_script', 'allow', 'ses_j', 'msg_script')).effect, 'ask')
   assert.equal((await plugin.evaluate('call_own')).effect, 'ask')
   await assert.rejects(plugin.before('notes_write', {}), /Hwyl could not ask the user/)
   const last = messages().find(message => message.text === 'And now?')
   const answered = await start(process.execPath, [CLI, 'reply', last.id], 'Now too.', me).closed
   assert.equal(answered.code, 0, answered.stderr)
   assert.equal((await plugin.evaluate(await plugin.before('notes_write', {}), 'allow')).effect, 'allow')
+})
+
+test('the plugin lets a call run only on a word of lib/gate.mjs that it knows', async t => {
+  rmSync(home, { recursive: true, force: true })
+  for (const folder of ['members', 'messages']) mkdirSync(join(home, folder), { recursive: true })
+  writeFileSync(join(home, 'members', 'opencode-ses_j.json'), '{}')
+  // It waits for its answer, so what the settings ask about goes to the page too.
+  writeFileSync(join(home, 'messages', '1.json'), JSON.stringify({ id: '1', at: 1, from: 'user', to: ['opencode-ses_j'] }))
+  // The plugin in a copy of Hwyl where a question ends as the test says.
+  const copy = join(root, 'copy')
+  for (const folder of ['connectors', 'lib']) cpSync(fileURLToPath(new URL('../' + folder, import.meta.url)), join(copy, folder), { recursive: true })
+  renameSync(join(copy, 'lib', 'gate.mjs'), join(copy, 'lib', 'whole.mjs'))
+  writeFileSync(join(copy, 'lib', 'gate.mjs'), "export * from './whole.mjs'\nexport const verdictOn = async () => process.env.VERDICT\n")
+  t.after(() => delete process.env.VERDICT)
+  const plugin = await loadJoined(t, (await import(join(copy, 'connectors', 'opencode', 'joined', 'index.js'))).default)
+
+  for (const [word, call, asked] of [
+    ['yes', ['allow', 'allow'], 'allow'],
+    ['no', /did not allow this/, 'deny'],
+    ['app', ['ask', 'ask'], 'ask'],
+    ['lost', /could not ask the user/, 'ask'],
+    ['off', /could not ask the user/, 'ask'],
+    ['free', ['ask', 'allow'], 'ask'],
+    ['a new word', /could not ask the user/, 'ask'],
+  ]) {
+    process.env.VERDICT = word
+    const said = plugin.before('notes_write', {})
+    if (Array.isArray(call)) assert.deepEqual([(await plugin.evaluate(await said)).effect, (await plugin.evaluate(await said, 'allow')).effect], call, word)
+    else await assert.rejects(said, call, word)
+    assert.equal((await plugin.evaluate('call_own')).effect, asked, word)
+  }
+})
+
+test('"Always" on the page ends the questions about commands outside the project for that agent', async t => {
+  rmSync(home, { recursive: true, force: true })
+  const page = await serve(t)
+  const outside = command => 'check ' + JSON.stringify({ call: { tool: 'shell', input: { command } }, action: 'external_directory', resources: [root + '/*'] })
+  const answers = () => messages().filter(({ replyTo }) => replyTo).map(({ text }) => text)
+  const { id: chat, to: [member] } = await page.api('POST', 'chats', { cwd: project, team: [{ tool: 'opencode' }], text: outside('cd .. && touch x') })
+  const ask = await page.asked()
+  assert.deepEqual([ask.member, ask.title], [member, 'OpenCode wants to run a command outside the project'])
+  await page.api('POST', 'asks', { id: ask.id, choice: 'always' })
+  await until(() => answers().length === 1)
+  await page.api('POST', 'messages', { chat, to: [member], text: outside('cd .. && touch y') })
+  // A question would keep it from answering.
+  await until(() => answers().length === 2)
+  assert.deepEqual(answers(), ['{"effect":"allow"}', '{"effect":"allow"}'])
 })

@@ -6,12 +6,14 @@ import { basename, delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { exchange } from '../../lib/exchange.mjs'
+import { cleanEnv } from '../../lib/marks.mjs'
 
 const ASK_EXTENSION = fileURLToPath(new URL('./ask.ts', import.meta.url))
 const KILL_MS = 3000
 const TRACED = ['message_end', 'tool_execution_start', 'agent_settled', 'extension_error']
 const DRAIN_MS = 500
-const PARENT_MARKERS = ['CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'PI_SESSION_ID', 'PI_SESSION_FILE', 'PI_CODING_AGENT', 'PI_SUBAGENT_DEPTH']
+// What else a session of Pi around Hwyl leaves behind.
+const PARENT_MARKS = /^PI_(CODING_AGENT|SUBAGENT_DEPTH)$/
 
 export function isInstalled() {
   return (process.env.PATH ?? '').split(delimiter).some(folder => {
@@ -24,12 +26,6 @@ export function isInstalled() {
   })
 }
 
-function ownEnv() {
-  const env = { ...process.env }
-  for (const name of PARENT_MARKERS) delete env[name]
-  return env
-}
-
 // Pi's own rule: a model takes a level unless its map says null, and the two highest only when its map names them.
 const LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 const levelsOf = ({ reasoning, thinkingLevelMap }) =>
@@ -38,7 +34,7 @@ const levelsOf = ({ reasoning, thinkingLevelMap }) =>
 export async function models({ cwd }) {
   const messages = [{ id: 'models', type: 'get_available_models' }, { id: 'state', type: 'get_state' }]
   const read = ({ type, id, error, data }) => type === 'response' && { id, error, result: data }
-  const [{ models }, { model, thinkingLevel }] = await exchange('pi', ['--mode', 'rpc', '--no-session'], messages, ['models', 'state'], read, { cwd, env: ownEnv() })
+  const [{ models }, { model, thinkingLevel }] = await exchange('pi', ['--mode', 'rpc', '--no-session'], messages, ['models', 'state'], read, { cwd, env: cleanEnv(PARENT_MARKS) })
   const idOf = ({ provider, id }) => provider + '/' + id
   return {
     default: { model: model && idOf(model), effort: thinkingLevel },
@@ -96,7 +92,7 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   if (model) args.push('--model', model)
   if (effort) args.push('--thinking', effort)
   // Pi's --append-system-prompt would drop the user's APPEND_SYSTEM.md, so ask.ts adds the instructions.
-  const child = spawn('pi', args, { cwd, env: { ...ownEnv(), ...env, HWYL_INSTRUCTIONS: instructions ?? '', HWYL_ASIDE: isAside ? '1' : '' } })
+  const child = spawn('pi', args, { cwd, env: { ...cleanEnv(PARENT_MARKS), ...env, HWYL_INSTRUCTIONS: instructions ?? '', HWYL_ASIDE: isAside ? '1' : '' } })
 
   let turn
   let sessionId

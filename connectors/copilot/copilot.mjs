@@ -3,12 +3,12 @@ import { accessSync, constants, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
+import { connect } from '../../lib/acp.mjs'
+import { cleanEnv } from '../../lib/marks.mjs'
+
 const CLOSE_MS = 3000
-// How long the pipes may stay open after Copilot itself is gone.
-const DRAIN_MS = 500
-const STDERR_CHARS = 2000
-// What a session around Hwyl leaves behind, and Copilot's own switches for running tools without asking.
-const PARENT_MARKS = /^(COPILOT_(AGENT_SESSION_ID|CLI|ALLOW_ALL|ASSISTED_APPROVAL)|CODEX_(THREAD_ID|SESSION_ID)|CLAUDECODE|CLAUDE_CODE_(SESSION_ID|ENTRYPOINT|CHILD_SESSION)|PI_SESSION_(ID|FILE)|AI_AGENT)$/
+// What else a session of Copilot around Hwyl leaves behind, and Copilot's own switches for running tools without asking.
+const PARENT_MARKS = /^COPILOT_(CLI|ALLOW_ALL|ASSISTED_APPROVAL)$/
 // The kinds of provider the app saves that the CLI takes too, and what it calls them.
 const PROVIDER_TYPES = { openai: 'openai', custom: 'openai', ollama: 'openai', anthropic: 'anthropic', azure: 'azure' }
 
@@ -41,100 +41,23 @@ export function cliPath() {
   return ofTheApp() ?? (process.env.PATH ?? '').split(delimiter).map(folder => join(folder, 'copilot')).find(executable)
 }
 
-const ownEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !PARENT_MARKS.test(name)))
-
-// Starts "copilot --headless" and talks JSON-RPC with it, each message behind a Content-Length header.
+// Starts "copilot --headless".
 // onRequest returns the result of a request from Copilot, or undefined when Hwyl does not know it.
 export function start({ cwd, env, onRequest, onEvent }) {
   const cli = cliPath()
   if (!cli) throw new Error('Copilot is not on this computer')
-  const child = spawn(cli, ['--headless', '--no-auto-update', '--stdio'], { cwd, env: { ...ownEnv(), ...env } })
-  const calls = new Map()
-  let lastId = 0
-  let buffer = Buffer.alloc(0)
-  let stderr = ''
-  let gone
-
-  const write = message => {
-    if (!child.stdin.writable) return
-    const body = JSON.stringify({ jsonrpc: '2.0', ...message })
-    child.stdin.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
-  }
-
-  const call = (method, params) => new Promise((resolve, reject) => {
-    if (gone) return reject(new Error(gone))
-    calls.set(++lastId, { resolve, reject })
-    write({ id: lastId, method, params })
-  })
-
-  async function serve({ id, method, params }) {
-    try {
-      const result = await onRequest?.(method, params)
-      write(result === undefined ? { id, error: { code: -32601, message: 'Hwyl does not support ' + method } } : { id, result })
-    } catch (error) {
-      write({ id, error: { code: -32603, message: error.message } })
-    }
-  }
-
-  function receive(body) {
-    let message
-    try {
-      message = JSON.parse(body)
-    } catch {
-      return
-    }
-    if (message?.method) {
-      if (message.id !== undefined) serve(message)
-      else if (message.method === 'session.event') onEvent?.(message.params)
-      return
-    }
-    const waiting = calls.get(message?.id)
-    if (!waiting) return
-    calls.delete(message.id)
-    if (message.error) waiting.reject(new Error(message.error.message))
-    else waiting.resolve(message.result)
-  }
-
-  child.stdout.on('data', chunk => {
-    buffer = Buffer.concat([buffer, chunk])
-    for (;;) {
-      const head = buffer.indexOf('\r\n\r\n')
-      if (head < 0) return
-      const end = head + 4 + Number(/Content-Length: *(\d+)/i.exec(buffer.toString('latin1', 0, head))?.[1] ?? 0)
-      if (buffer.length < end) return
-      const body = buffer.toString('utf8', head + 4, end)
-      buffer = buffer.subarray(end)
-      receive(body)
-    }
-  })
-  child.stderr.setEncoding('utf8').on('data', chunk => (stderr = (stderr + chunk).slice(-STDERR_CHARS)))
-  child.stdin.on('error', () => {})
-
-  // Resolves with the reason once Copilot is gone.
-  const exited = new Promise(resolve => {
-    const end = reason => {
-      if (gone) return
-      gone = reason || 'Copilot stopped: ' + (stderr.trim().slice(-500) || `exit code ${child.exitCode ?? child.signalCode}`)
-      for (const { reject } of calls.values()) reject(new Error(gone))
-      calls.clear()
-      child.stdout.destroy()
-      child.stderr.destroy()
-      resolve(gone)
-    }
-    child.on('error', error => end('could not start Copilot: ' + error.message))
-    child.on('close', () => end())
-    child.on('exit', () => setTimeout(end, DRAIN_MS).unref())
-  })
-
+  const child = spawn(cli, ['--headless', '--no-auto-update', '--stdio'], { cwd, env: { ...cleanEnv(PARENT_MARKS), ...env } })
+  const onNotification = (method, params) => method === 'session.event' && onEvent?.(params)
+  const { request: call, gone, end, exited } = connect(child, { name: 'Copilot', hasHeaders: true, onRequest, onNotification })
   const kill = () => child.kill('SIGKILL')
 
   return {
     call,
     hello: () => call('connect', { supportedTaskKinds: ['agent', 'client', 'shell'] }),
-    gone: () => gone,
+    gone,
     kill,
     close() {
-      child.stdin.end()
+      end()
       const timer = setTimeout(kill, CLOSE_MS)
       return exited.then(() => clearTimeout(timer))
     },

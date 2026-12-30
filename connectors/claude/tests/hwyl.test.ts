@@ -230,6 +230,39 @@ test('the guard stays on in background turns, and a user message from Hwyl lifts
   expect((await bash($, 'git push')).deny).toBeUndefined()
 })
 
+test('a background turn that names what a person typed keeps the guard on', async ($, on) => {
+  const { clock, prompts, send } = harness(on)
+  await hwyl($)
+  await start($, 't0', 'look around')
+  // Goes into the turn that runs, so no turn of its own begins with it.
+  await type($, 'ok', 't0')
+  await end($, 't0', 'done')
+  send('1-a')
+  await clock.advance(1000)
+  await start($, 't1', prompts.at(-1)!)
+  await end($, 't1', 'agent started')
+  await start($, 'b', 'The task "look at the tokens" is done')
+  expect((await bash($, 'git push')).deny).toBe(DENY)
+  // Two that waited come as one turn.
+  await type($, 'push it now', 'b', true)
+  await type($, 'push', 'b', true)
+  await end($, 'b', 'done')
+  await start($, 'p', 'push it now\npush')
+  expect((await bash($, 'git push')).deny).toBeUndefined()
+})
+
+test('the guard also holds for a command that Claude watches', async ($, on) => {
+  const { clock, prompts, send } = harness(on)
+  await hwyl($)
+  send('1-a')
+  await clock.advance(1000)
+  await start($, 't1', prompts[0]!)
+  const watch = (more: object) => $.tool.call({ tool: 'Monitor', description: 'x', timeout_ms: 1000, ...more } as never)
+  expect((await watch({ command: 'git push' })).deny).toBe(DENY)
+  expect((await watch({ command: 'tail -f log' })).deny).toBeUndefined()
+  expect((await watch({ ws: { url: 'wss://x.invalid' } })).deny).toBeUndefined()
+})
+
 test('a reload resumes polling and does not resend the message in flight', async ($, on) => {
   const { clock, prompts, send } = harness(on)
   await hwyl($)

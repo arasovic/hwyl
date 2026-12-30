@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 
+import { SESSION_IDS } from '../lib/marks.mjs'
 import * as room from '../lib/room.mjs'
 import { tools } from '../lib/tools.mjs'
 
@@ -35,11 +36,9 @@ function fail(code, text) {
 }
 
 // Each tool names its own session in the environment of the commands it runs. A tool that does not can set HWYL_ME.
-// The names of OpenCode and Grok come before the others: OpenCode's background service and Grok's app hand on the
-// environment they were started from, another tool's name included.
 function findSelf() {
   const env = process.env
-  const [tool, session] = env.HWYL_ME?.split(':') ?? Object.entries({ opencode: env.OPENCODE_SESSION_ID, pi: env.PI_SESSION_ID, codex: env.CODEX_THREAD_ID, grok: env.CURSOR_CONVERSATION_ID, claude: env.CLAUDE_CODE_SESSION_ID, copilot: env.COPILOT_AGENT_SESSION_ID, deepseek: env.DSH_SESSION_ID, antigravity: env.ANTIGRAVITY_CONVERSATION_ID }).find(([, id]) => id) ?? []
+  const [tool, session] = env.HWYL_ME?.split(':') ?? Object.entries(SESSION_IDS).map(([tool, name]) => [tool, env[name]]).find(([, id]) => id) ?? []
   return { tool, session, id: `${tool}-${session}` }
 }
 
@@ -88,7 +87,8 @@ async function findMember(me, name) {
   // Someone in the same chat is meant first.
   const found = (chat && named(me, wanted, present.filter(member => member.chat === chat))) || named(me, wanted, present)
   if (found) return found
-  if (tools[wanted]?.sessions) fail(EXIT.choose, `no ${wanted} is in Hwyl yet. Nothing was sent. Send again with --to <id>:\n${(await room.joinable(wanted, process.cwd())).slice(0, 10).map(sessionRow(wanted)).join('\n')}`)
+  const open = tools[wanted]?.sessions ? await room.joinable(wanted, process.cwd()) : []
+  if (open.length) fail(EXIT.choose, `no ${wanted} is in Hwyl yet. Nothing was sent. Send again with --to <id>:\n${open.slice(0, 10).map(sessionRow(wanted)).join('\n')}`)
   fail(EXIT.absent, `${name} is not in Hwyl. The user can add an agent on the page, or type /hwyl in an open session.${present.length ? ` Here now:\n${present.map(memberRow).join('\n')}` : ''}`)
 }
 
@@ -161,7 +161,8 @@ async function who(all) {
   out(groups.map(({ chat, rows }) => `"${chat.title}"${chat.id === own ? ', this chat' : ''}:\n${rows.join('\n')}`).join('\n\n') || 'nobody is here')
   if (!all) return
   for (const tool of Object.keys(tools).filter(tool => tools[tool].sessions)) {
-    const rows = (await room.joinable(tool, process.cwd()).catch(error => fail(EXIT.error, error.message))).slice(0, 10).map(sessionRow(tool))
+    // A tool that fails must not hide the chats of the others.
+    const rows = (await room.joinable(tool, process.cwd()).catch(error => (note(error.message), []))).slice(0, 10).map(sessionRow(tool))
     if (rows.length) out(`\nCan join, ${tool}:\n${rows.join('\n')}`)
   }
 }

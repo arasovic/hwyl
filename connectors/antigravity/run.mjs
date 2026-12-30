@@ -9,10 +9,13 @@ import { basename, dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { quoted } from '../../lib/gate.mjs'
+import { cleanEnv } from '../../lib/marks.mjs'
 import { isReading } from '../../lib/reading.mjs'
 import { isRisky } from '../../lib/risky.mjs'
 import { home, readJson, writeJson } from '../../lib/room.mjs'
-import { appData, cliPath, conversationFile } from './antigravity.mjs'
+import { appData, call as callServer, cliPath, conversationFile, IDLE, post } from './antigravity.mjs'
+import { TYPED } from './typed.mjs'
 
 const GATE = fileURLToPath(new URL('./gate.mjs', import.meta.url))
 const LIMIT_MS = 30_000
@@ -32,7 +35,6 @@ const STOP_MS = 5000
 const LOG_CHARS = 2000
 const DETAIL_CHARS = 2000
 const ACTIVITY_CHARS = 40
-const SERVICE = '/exa.language_server_pb.LanguageServerService/'
 const ENDPOINTS = ['--api_server_url', 'https://generativelanguage.googleapis.com', '--cloud_code_endpoint', 'https://daily-cloudcode-pa.googleapis.com']
 // The flags the app starts its own engine with. The last one ends the engine when Hwyl is gone.
 const ARGS = ['--standalone', '--override_ide_name', 'antigravity', '--subclient_type', 'hub', '--override_user_agent_name', 'antigravity', '--https_server_port', '0', '--http_server_port', '0', '--app_data_dir', 'antigravity', ...ENDPOINTS, '--exit_on_stdin_close']
@@ -45,13 +47,10 @@ const SHARED = ['GEMINI.md', 'config/AGENTS.md', 'config/skills', 'config/mcp_co
 const SANDBOX_NOTE = '- Your sandbox does not let the hwyl command run. Run each hwyl command on its own, with BypassSandbox set to true and the message in a heredoc. These run without a question.'
 // A hwyl command that talks in the chat, alone, with a message that the shell takes as it is.
 const HWYL = /^hwyl (?:tell|wait|who|log)(?: +[\w@.-]+)*(?: *<< *'(\w+)')?$/
-// What a session around Hwyl leaves behind.
-const PARENT_MARKS = /^(ANTIGRAVITY_(AGENT|TRAJECTORY_ID|CONVERSATION_ID|ROOT_CONVERSATION_ID|AGENTAPI_EXE|APP_DATA_DIR|CSRF_TOKEN|LS_ADDRESS|LS_VERSION|SOURCE_METADATA)|AGY_\w+|DSH_SESSION_ID|CODEX_(THREAD_ID|SESSION_ID)|CLAUDECODE|CLAUDE_CODE_(SESSION_ID|ENTRYPOINT|CHILD_SESSION)|PI_SESSION_(ID|FILE)|COPILOT_AGENT_SESSION_ID|AI_AGENT)$/
-// The tools whose words run as a command, and where the words are.
-const TYPED = { run_command: 'CommandLine', run_workflow: 'Script', manage_task: 'Input' }
+// What else a session of Antigravity around Hwyl leaves behind.
+const PARENT_MARKS = /^(ANTIGRAVITY_(AGENT|TRAJECTORY_ID|ROOT_CONVERSATION_ID|AGENTAPI_EXE|APP_DATA_DIR|CSRF_TOKEN|LS_ADDRESS|LS_VERSION|SOURCE_METADATA)|AGY_\w+)$/
 const ENDED = new Set(['CORTEX_STEP_STATUS_DONE', 'CORTEX_STEP_STATUS_ERROR', 'CORTEX_STEP_STATUS_CANCELED'])
 const WAITING = 'CORTEX_STEP_STATUS_WAITING'
-const IDLE = 'CASCADE_RUN_STATUS_IDLE'
 const PROMPT = 'CORTEX_STEP_TYPE_USER_INPUT'
 const FAILURE = 'CORTEX_STEP_TYPE_ERROR_MESSAGE'
 const PASS = /^\W*PASS\W*$/
@@ -59,8 +58,6 @@ const PASS = /^\W*PASS\W*$/
 export const isInstalled = () => !!cliPath()
 
 const own = () => join(home, 'antigravity')
-const ownEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !PARENT_MARKS.test(name)))
-const quoted = text => `'${text.replaceAll("'", "'\\''")}'`
 
 // The engine names its version to the service, as the app does.
 function versionArgs(command) {
@@ -118,7 +115,7 @@ async function start({ folder, cwd, env }) {
   const token = randomUUID()
   const child = spawn(command, [...ARGS, ...versionArgs(command), '--gemini_dir', folder], {
     cwd,
-    env: { ...ownEnv(), ...env, ANTIGRAVITY_SERVER_CSRF_TOKEN: token, ANTIGRAVITY_VSCODE_HOST: '1' },
+    env: { ...cleanEnv(PARENT_MARKS), ...env, ANTIGRAVITY_SERVER_CSRF_TOKEN: token, ANTIGRAVITY_VSCODE_HOST: '1' },
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   let log = ''
@@ -155,26 +152,17 @@ async function start({ folder, cwd, env }) {
     child.on('exit', () => setTimeout(end, DRAIN_MS).unref())
   })
 
-  const post = (method, type, body, signal) => fetch(`http://127.0.0.1:${port}${SERVICE}${method}`, { method: 'POST', headers: { 'content-type': type, 'x-codeium-csrf-token': token }, body, signal })
-
-  async function call(method, body = {}) {
-    let response
-    try {
-      response = await post(method, 'application/json', JSON.stringify(body), AbortSignal.timeout(LIMIT_MS))
-    } catch (error) {
-      throw new Error(gone ?? `Antigravity did not answer: ${error.cause?.message ?? error.message}`)
-    }
-    const reply = await response.json().catch(() => ({}))
-    if (!response.ok) throw new Error(reply.message || `Antigravity did not do ${method}: ${response.status}`)
-    return reply
-  }
+  const call = (method, body) =>
+    callServer({ port, token }, method, body).catch(error => {
+      throw gone ? new Error(gone) : error
+    })
 
   // Each message of a stream, in either direction, is a byte of flags, four bytes of length, and JSON.
   async function* stream(method, body, signal) {
     const json = Buffer.from(JSON.stringify(body))
     const head = Buffer.alloc(5)
     head.writeUInt32BE(json.length, 1)
-    const response = await post(method, 'application/connect+json', Buffer.concat([head, json]), signal)
+    const response = await post({ port, token }, method, 'application/connect+json', Buffer.concat([head, json]), signal)
     let buffer = Buffer.alloc(0)
     for await (const chunk of response.body) {
       buffer = Buffer.concat([buffer, chunk])
@@ -286,14 +274,14 @@ function questionOf(tool, { resource = {}, actionDescription }) {
   const words = args[TYPED[tool.name]]
   const isOutside = tool.name === 'run_command' && (String(args.BypassSandbox) === 'true' || action === 'unsandboxed')
   const title = isOutside ? 'Antigravity wants to run a command outside its sandbox' : 'Antigravity wants to run a command'
+  const isShell = tool.name === 'run_command' && typeof words === 'string' && (action === 'command' || action === 'unsandboxed')
+  // What an agent says to others is no command, whatever its words name.
+  if (isShell && isOutside && isHwylCommand(words)) return
   // A risky command gets a question of its own, which "always" does not cover.
   if (typeof words === 'string' && isRisky(words)) return { command: words, title, detail: words }
-  if (tool.name === 'run_command' && typeof words === 'string' && (action === 'command' || action === 'unsandboxed')) {
-    if (isOutside && isHwylCommand(words)) return
-    return isOutside ? { tool: 'unsandboxed', title, detail: words } : { command: words, title, detail: words }
-  }
+  if (isShell) return isOutside ? { tool: 'unsandboxed', title, detail: words } : undefined
   const name = action === 'mcp' ? target : (tool.name ?? action)
-  const wants = action === 'write_file' ? 'Antigravity wants to write outside the project' : `Antigravity wants to use ${name}`
+  const wants = action === 'write_file' ? 'Antigravity wants to change a file outside the project, or one that can run programs' : `Antigravity wants to use ${name}`
   return { tool: name, title: wants, detail: [actionDescription, target, tool.argumentsJson].filter(Boolean).join('\n').slice(0, DETAIL_CHARS) }
 }
 

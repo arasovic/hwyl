@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { after, test } from 'node:test'
+import { after, afterEach, test } from 'node:test'
 
 // Stands in for "copilot --headless". The prompt of a turn picks what it does.
 const FAKE = String.raw`#!/usr/bin/env node
@@ -21,6 +21,7 @@ let sessionId
 let opened
 let tasks = []
 let isRunning = false
+let isCrossing = false
 const event = (type, data = {}, more) => write({ method: 'session.event', params: { sessionId, event: { type, data, ...more } } })
 const say = (content, phase, more) => event('assistant.message', { content, phase }, more)
 const idle = aborted => { isRunning = false; event('assistant.idle', { aborted }); event('session.idle', { aborted }) }
@@ -29,20 +30,21 @@ const task = (id, type, more) => ({ id, type, status: 'running', startedAt: new 
 const hook = (hookType, input) => process.env.NO_HOOKS ? undefined : request('hooks.invoke', { sessionId, hookType, input })
 const permit = permissionRequest => new Promise(resolve => {
   const requestId = 'p' + ++lastId
-  pending.set(requestId, resolve)
+  pending.set(requestId, result => { log({ permission: result.kind }); resolve(result) })
   event('permission.requested', { requestId, permissionRequest })
 })
 
-// A tool call as Copilot makes it: the hook first, then the request that follows from what the hook said.
-async function use({ toolName, toolArgs, kind }) {
+// A tool call as Copilot makes it: the hook first, then the request that follows from what the hook said. "kind" and "more"
+// stand for a request that comes another way, or says more.
+async function use({ toolName, toolArgs, kind, more }) {
   const toolCallId = 'c' + ++lastId
   const before = (await hook('preToolUse', { toolName, toolArgs, toolCallId }))?.result?.output?.permissionDecision
   if (before === 'deny') return { hook: before }
   event('tool.execution_start', { toolName, arguments: toolArgs })
   const usual = { bash: 'shell', view: 'read', create: 'write' }[toolName] ?? 'custom-tool'
-  const asked = before === 'ask' ? 'hook' : kind ?? usual
+  const asked = kind ?? (before === 'ask' ? 'hook' : usual)
   const request = asked === 'shell' ? { fullCommandText: toolArgs.command } : { toolName, toolArgs }
-  const { kind: result } = await permit({ kind: asked, toolCallId, ...request })
+  const { kind: result } = await permit({ kind: asked, toolCallId, ...request, ...more })
   event('tool.execution_complete')
   return { hook: before, result }
 }
@@ -53,7 +55,8 @@ async function turn(prompt) {
   if (prompt === 'late') await pause()
   isRunning = true
   event('assistant.turn_start')
-  if (prompt === 'hang' || prompt === 'late') return
+  isCrossing = prompt === 'crossing'
+  if (['hang', 'late', 'crossing'].includes(prompt)) return
   if (prompt === 'die') return process.stderr.write('boom\n', () => process.exit(1))
   if (prompt === 'fail') { event('session.error', { message: '400 no such model' }); return idle() }
   if (prompt === 'silent') return idle()
@@ -86,6 +89,8 @@ function open(method, params) {
   if (method === 'session.resume' && !fs.existsSync(folder)) return false
   fs.mkdirSync(folder, { recursive: true })
   fs.appendFileSync(path.join(folder, 'events.jsonl'), '{"type":"' + method + '"}\n')
+  // Not an event of the session, though it carries its id.
+  write({ method: 'session.lifecycle', params: { type: 'session.updated', sessionId } })
   return true
 }
 
@@ -114,6 +119,8 @@ async function handle({ id, method, params, result, error }) {
   if (method === 'session.abort') {
     log({ abort: isRunning })
     reply({ success: true })
+    // A request that was on its way when the abort came.
+    if (isCrossing) await permit({ kind: 'shell', toolCallId: 'c', fullCommandText: 'touch x' })
     // As Copilot does: an abort before the run has begun gets no end.
     if (isRunning) idle(true)
     return
@@ -173,6 +180,10 @@ file('providers.json', {
 })
 useOwnModel()
 
+// A test that fails must not leave its process running, or the file never ends.
+const runners = []
+afterEach(() => Promise.all(runners.splice(0).map(runner => runner.close())))
+
 const open = async ({ yes = false, ...options } = {}) => {
   const seen = { sessions: [], questions: [], activity: [], events: [] }
   const runner = await run({
@@ -186,11 +197,12 @@ const open = async ({ yes = false, ...options } = {}) => {
     onEvent: event => seen.events.push(event.type),
     ...options,
   })
+  runners.push(runner)
   return { ...runner, seen }
 }
 
 const answerOf = async (runner, prompt) => JSON.parse((await runner.send(prompt)).text)
-const call = (toolName, toolArgs, kind) => 'use ' + JSON.stringify({ toolName, toolArgs, kind })
+const call = (toolName, toolArgs, kind, more) => 'use ' + JSON.stringify({ toolName, toolArgs, kind, more })
 const use = (runner, ...tool) => answerOf(runner, call(...tool))
 const shell = (runner, command, more) => use(runner, 'bash', { command, ...more })
 
@@ -294,11 +306,14 @@ test('without a model of its own it says so, and a Copilot without hooks is stop
   } finally {
     useOwnModel()
   }
-  const runner = await open({ env: { NO_HOOKS: '1' } })
-  const outcome = await runner.send('hang')
+  clear()
+  const runner = await open({ yes: true, env: { NO_HOOKS: '1' } })
+  const outcome = await runner.send(call('bash', { command: 'touch x' }))
   assert.equal(outcome.status, 'error')
   assert.match(outcome.text, /could not ask you before a push/)
   await runner.close()
+  // What it still wants on the way out is a no.
+  assert.deepEqual(logged().slice(0, 2), [{ abort: true }, { permission: 'reject' }])
 })
 
 test('risky commands and unknown tools are asked, answered yes and no', async () => {
@@ -310,11 +325,16 @@ test('risky commands and unknown tools are asked, answered yes and no', async ()
     assert.deepEqual(await use(runner, 'store_memory', { fact: 'x' }), { hook: 'ask', result })
     assert.deepEqual(runner.seen.questions.map(({ command, tool }) => command ?? tool), ['ls && git push', 'git checkout .', 'store_memory'])
     assert.equal(runner.seen.questions[2].detail, '{"fact":"x"}')
+    // Without its text nobody can tell what a command does.
+    assert.deepEqual(await use(runner, 'bash', { command: ['git', 'push'] }), { hook: 'ask', result })
     assert.deepEqual(await shell(runner, 'pnpm test'), { result: 'approve-once' })
     assert.deepEqual(await use(runner, 'create', { path: '/x' }), { result: 'approve-once' })
-    assert.equal(runner.seen.questions.length, 3)
+    assert.equal(runner.seen.questions.length, 4)
     await runner.close()
   }
+  const failing = await open({ ask: async () => { throw new Error('no page') } })
+  assert.deepEqual(await shell(failing, 'git push'), { hook: 'ask', result: 'reject' })
+  await failing.close()
 })
 
 test('a request that another hook or a tool outside the list raises is asked too', async () => {
@@ -323,8 +343,26 @@ test('a request that another hook or a tool outside the list raises is asked too
   // A hook of the user wants to be asked, and something that says it is from outside.
   assert.deepEqual(await use(runner, 'bash', { command: 'touch x' }, 'hook'), { result: 'reject' })
   assert.deepEqual(await use(runner, 'view', { path: '/x' }, 'mcp'), { result: 'reject' })
-  assert.deepEqual(runner.seen.questions.map(({ tool }) => tool), ['bash', 'view'])
+  // A tool that Hwyl does not know, also when it only says that it writes a file.
+  assert.deepEqual(await use(runner, 'new_tool', { path: '/x' }, 'write'), { hook: 'ask', result: 'reject' })
+  assert.deepEqual(runner.seen.questions.map(({ tool }) => tool), ['bash', 'view', 'new_tool'])
   await runner.close()
+})
+
+test('what Copilot itself wants a person for is asked too, and a side chat does not get it', async () => {
+  const [runner, aside] = [await open(), await open({ isAside: true, ask: () => assert.fail('it must not ask') })]
+  // A rule of the user's company, which "always" must not answer, and a command that would leave the sandbox.
+  const asked = [
+    [{ managedApprovalRequired: true }, { tool: undefined, title: 'Copilot wants to use shell' }],
+    [{ requestSandboxBypass: true }, { tool: 'sandbox', title: 'Copilot wants to leave its sandbox' }],
+  ]
+  for (const [more, question] of asked) {
+    assert.deepEqual(await use(runner, 'bash', { command: 'cat x' }, 'shell', more), { result: 'reject' })
+    assert.deepEqual(runner.seen.questions.pop(), { ...question, detail: 'cat x' })
+    assert.deepEqual(await use(aside, 'bash', { command: 'cat x' }, 'shell', more), { result: 'reject' })
+  }
+  await runner.close()
+  await aside.close()
 })
 
 test('interrupt ends the turn before and after the run has begun, and the session stays', async () => {
@@ -338,6 +376,17 @@ test('interrupt ends the turn before and after the run has begun, and the sessio
     assert.deepEqual(logged(), [{ abort: true }])
   }
   assert.equal((await runner.send('hello')).status, 'answer')
+  await runner.close()
+})
+
+test('a request that comes after Stop is a no', async () => {
+  const runner = await open({ yes: true })
+  clear()
+  const turn = runner.send('crossing')
+  await pause()
+  runner.interrupt()
+  assert.equal((await turn).status, 'aborted')
+  assert.deepEqual(logged(), [{ abort: true }, { permission: 'reject' }])
   await runner.close()
 })
 
@@ -410,8 +459,10 @@ test('a side chat works on a copy that goes away, and it only reads', async () =
     }
     assert.deepEqual(await shell(runner, 'git log | head'), { result: 'approve-once' })
     assert.deepEqual(await use(runner, 'view', { path: '/x' }), { result: 'approve-once' })
-    for (const [tool, args] of [['bash', { command: 'pnpm test' }], ['bash', { command: 'ls; rm x' }], ['bash', { command: 'cat x', mode: 'async' }], ['create', { path: '/x' }], ['sql', {}], ['store_memory', {}]]) assert.deepEqual(await use(runner, tool, args), { hook: 'deny' })
+    for (const [tool, args] of [['bash', { command: 'pnpm test' }], ['bash', { command: 'ls; rm x' }], ['bash', { command: 'cat x', mode: 'async' }], ['bash', { command: 'cat x', detach: true }], ['create', { path: '/x' }], ['sql', {}], ['store_memory', {}]]) assert.deepEqual(await use(runner, tool, args), { hook: 'deny' })
+    // Copilot asks again before it does something, and then in its own words.
     assert.deepEqual(await use(runner, 'view', { path: '/x' }, 'write'), { result: 'reject' })
+    assert.deepEqual(await use(runner, 'bash', { command: 'cat x' }, 'shell', { fullCommandText: 'touch x' }), { result: 'reject' })
     await runner.close()
     assert.ok(!existsSync(copy))
   }

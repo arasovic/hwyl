@@ -4,6 +4,7 @@ import { accessSync, constants } from 'node:fs'
 import { basename, delimiter, join } from 'node:path'
 
 import { exchange } from '../../lib/exchange.mjs'
+import { cleanEnv } from '../../lib/marks.mjs'
 import { isReading, ONLY_READ } from '../../lib/reading.mjs'
 import { isRisky } from '../../lib/risky.mjs'
 
@@ -13,7 +14,8 @@ const TRACED = ['system', 'assistant', 'user', 'result']
 const NOISE = /^(thinking_tokens|ui_.*|hook_started)$/
 const STDERR_CHARS = 2000
 const ACTIVITY_CHARS = 40
-const PARENT_MARKERS = /^(CLAUDECODE|CLAUDE_CODE_(SESSION_ID|CHILD_SESSION|ENTRYPOINT|EXECPATH|SSE_PORT)|CLAUDE_(PID|EFFORT)|AI_AGENT|CODEX_(THREAD_ID|SESSION_ID|TOOL_CALL_ID|SHELL|SANDBOX|CI|PERMISSION_PROFILE)|PI_SESSION_\w+)$/
+// What else a session of Claude Code around Hwyl leaves behind.
+const PARENT_MARKS = /^CLAUDE_(CODE_(EXECPATH|SSE_PORT)|PID|EFFORT)$/
 
 export function isInstalled() {
   return (process.env.PATH ?? '').split(delimiter).some(folder => {
@@ -26,15 +28,13 @@ export function isInstalled() {
   })
 }
 
-const ownEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !PARENT_MARKERS.test(name)))
-
 // Without hooks and MCP servers: this only reads, and the user has not asked for an agent yet.
 const LOOK = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--strict-mcp-config', '--settings', '{"disableAllHooks":true}']
 
 export async function models({ cwd }) {
   const ask = (request_id, subtype) => ({ type: 'control_request', request_id, request: { subtype } })
   const read = ({ type, response }) => type === 'control_response' && { id: response.request_id, error: response.error, result: response.response }
-  const [{ models }, { applied }] = await exchange('claude', LOOK, [ask('start', 'initialize'), ask('settings', 'get_settings')], ['start', 'settings'], read, { cwd, env: ownEnv() })
+  const [{ models }, { applied }] = await exchange('claude', LOOK, [ask('start', 'initialize'), ask('settings', 'get_settings')], ['start', 'settings'], read, { cwd, env: cleanEnv(PARENT_MARKS) })
   // "default" stands for one of the others.
   const list = models.filter(({ value }) => value !== 'default')
   return {
@@ -49,6 +49,9 @@ const needsUser = (tool, input) => tool.startsWith('mcp__') || isRisky(String(in
 // In a side chat only these run. The others stay in the list of tools, because another list makes Claude read the whole conversation again.
 const READS = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch', 'ToolSearch']
 const canAside = (tool, input) => READS.includes(tool) || (tool === 'Bash' && !input?.run_in_background && isReading(input?.command))
+// The work that a chat is there for. When Claude Code asks about another of its tools, the user answers: some publish, or start
+// an agent somewhere else.
+const WORKS = [...READS, 'Bash', 'Monitor', 'Edit', 'Write', 'NotebookEdit', 'Agent', 'Task', 'Skill', 'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree']
 
 function activity(tool, input = {}) {
   const path = input.file_path ?? input.notebook_path
@@ -80,7 +83,7 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     ...(effort ? ['--effort', effort] : []),
     ...(title && !session ? ['--name', title] : []),
   ]
-  const child = spawn('claude', args, { cwd, env: { ...ownEnv(), ...env } })
+  const child = spawn('claude', args, { cwd, env: { ...cleanEnv(PARENT_MARKS), ...env } })
 
   let turn
   let isGone = false
@@ -112,10 +115,11 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
 
   async function permit(requestId, { tool_name: tool, input, title: heading, description }) {
     if (isAside) return respond(requestId, canAside(tool, input) ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: ONLY_READ })
-    let isAllowed = !needsUser(tool, input)
+    let isAllowed = WORKS.includes(tool) && !needsUser(tool, input)
     if (!isAllowed) {
       asking.add(requestId)
-      const command = input?.command
+      // What another tool does with a field of this name is not known.
+      const command = WORKS.includes(tool) ? input?.command : undefined
       const question = command
         ? { command, title: heading ?? 'Claude wants to run a command', detail: command }
         : { tool, title: heading ?? `Claude wants to use ${tool}`, detail: description ?? JSON.stringify(input) }

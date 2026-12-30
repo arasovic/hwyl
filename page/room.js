@@ -1,5 +1,5 @@
 import { at, button, make, mark, paint } from './dom.js'
-import { asideAt, isWorking, newsOf, waitsIn } from './news.js'
+import { addressOf, asideAt, isWorking, newsOf, reach, waitsIn } from './news.js'
 import { add, addArea, empty, fill, isHeld, joined, keep, written } from './quotes.js'
 import { blocks, inline, rows, unquoted } from './text.js'
 
@@ -15,6 +15,9 @@ const USER = 'user'
 
 // This close to the end, the page goes on with what comes.
 const END_PX = 80
+
+// Later a stranger could have the port, and its font could draw a command as another one.
+document.fonts.load('1em "JetBrains Mono"')
 
 // The address is #key/chat. No chat means the page for a new one. 'hwyl open' gives a code that gets the key once.
 const [secret, firstChat = ''] = location.hash.slice(1).split('/')
@@ -48,19 +51,20 @@ const asideChoices = JSON.parse(localStorage.getItem('asideChoices') ?? '{}')
 async function trade(code) {
   const answer = await fetch('/api/key', { method: 'POST', body: JSON.stringify({ code }) })
   const { key = '' } = await answer.json()
-  history.replaceState(null, '', `#${key}`)
+  history.replaceState(null, '', addressOf(key, ''))
   return key
 }
 
-async function api(method, path, value) {
-  const answer = await fetch(`/api/${path}`, { method, headers: { authorization: key }, body: value && JSON.stringify(value) })
-  const result = await answer.json()
-  if (!answer.ok) throw Object.assign(new Error(result.error), { status: answer.status })
-  return result
+const api = (...what) => reach(location, key, ...what)
+
+function showAddress() {
+  const address = addressOf(key, here)
+  // Browsers limit how often a page may do this.
+  if (location.href !== location.origin + address) history.replaceState(null, '', address)
 }
 
 const toolOf = id => id.split('-')[0]
-const titleOf = tool => state.names[tool] ?? tool[0].toUpperCase() + tool.slice(1)
+const titleOf = tool => state.names?.[tool] ?? tool[0].toUpperCase() + tool.slice(1)
 const listed = names => new Intl.ListFormat('en').format(names)
 
 // What a tool offers in a folder, and what it uses when nobody chooses. Asked when it is first shown.
@@ -69,9 +73,14 @@ function offerOf(tool, cwd) {
   const id = tool + ' ' + cwd
   if (!offers.has(id)) {
     offers.set(id, { default: {}, models: [], isLoading: true })
-    api('GET', 'models?' + new URLSearchParams({ tool, cwd }))
-      .catch(error => ({ default: {}, models: [], trouble: error.message }))
-      .then(offer => (offers.set(id, offer), redraw()))
+    const ask = async () => {
+      const offer = await api('GET', 'models?' + new URLSearchParams({ tool, cwd })).catch(error => ({ default: {}, models: [], trouble: error.message }))
+      // Some tools need seconds.
+      if (offer.isLoading) return setTimeout(ask, POLL_MS)
+      offers.set(id, offer)
+      redraw()
+    }
+    ask()
   }
   return offers.get(id)
 }
@@ -401,6 +410,13 @@ function choose(ids) {
   box.focus()
 }
 
+// Why the last thing was not done. It stays until the user goes on.
+let refusal = ''
+function refuse(text) {
+  refusal = text
+  drawTo()
+}
+
 function drawTo() {
   const all = people()
   const now = new Set(receivers().map(({ id }) => id))
@@ -416,7 +432,7 @@ function drawTo() {
   at('to').hidden = all.length < 2
   at('to').replaceChildren(...chips, everyone)
   const [match] = matches()
-  at('hint').textContent = match ? `Tab: @${match.handle}` : all.length ? '' : here ? 'Nobody is in this chat. Add an agent.' : 'Choose who works on it'
+  at('hint').textContent = refusal || (match ? `Tab: @${match.handle}` : all.length ? '' : here ? 'Nobody is in this chat. Add an agent.' : 'Choose who works on it')
 }
 
 const typedName = () => /(?:^|\s)@([\w-]*)$/.exec(box.value.slice(0, box.selectionStart))?.[1].toLowerCase()
@@ -556,10 +572,10 @@ function go(chat, project) {
   }
   here = chat
   if (project) folder = project
-  history.replaceState(null, '', `#${key}${chat && `/${chat}`}`)
+  showAddress()
   document.body.classList.remove('menu', 'side')
   sending = undefined
-  opened = helperId = ''
+  opened = helperId = refusal = ''
   isAway = false
   forget()
   state = { ...state, count: 0, run: undefined }
@@ -586,17 +602,20 @@ async function refresh() {
     show(next)
     trouble()
   } catch (error) {
-    trouble(error.status === 401 ? 'This address has no valid key. Run: hwyl open' : error.status ? error.message : 'Hwyl is closed. Run: hwyl open')
+    trouble(error.status ? error.message : 'Hwyl is closed. Run: hwyl open')
+  } finally {
+    showAddress()
   }
 }
 
 async function attempt(action) {
+  refuse('')
   try {
     const result = await action()
     await refresh()
     return result ?? true
   } catch (error) {
-    at('hint').textContent = error.message
+    refuse(error.message)
     return false
   }
 }
@@ -613,7 +632,7 @@ async function send(text, to) {
 }
 
 async function begin(text, to) {
-  if (!folder) return at('hint').textContent = 'Choose a project first', false
+  if (!folder) return refuse('Choose a project first'), false
   const cwd = folder
   const chat = await attempt(() => api('POST', 'chats', { cwd, team: people().map(({ tool }) => choiceFor(tool)), to, text }))
   if (!chat) return false
@@ -624,7 +643,7 @@ async function begin(text, to) {
   return true
 }
 
-box.addEventListener('input', drawTo)
+box.addEventListener('input', () => refuse(''))
 // Enter sends.
 function sendOnEnter(event) {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
@@ -654,7 +673,7 @@ at('composer').addEventListener('submit', async event => {
   if (await (here ? send(text, to) : begin(text, to))) return
   putBack()
   drawProjects()
-  if (chat !== here) at('hint').textContent = `Not sent: your message in "${chatOf(chat)?.title ?? 'New chat'}". It is still there.`
+  if (chat !== here) refuse(`Not sent: your message in "${chatOf(chat)?.title ?? 'New chat'}". It is still there.`)
 })
 
 // The side chat: questions that the chat does not see. A copy of one of its agents answers, or a new one of another tool.
@@ -666,7 +685,8 @@ let helperId = ''
 let isAway = false
 
 function helpers() {
-  const own = teamHere().filter(({ tool }) => state.tools.includes(tool))
+  // What another program holds cannot be copied, so there a new one answers.
+  const own = teamHere().filter(({ tool, isApart }) => !isApart && state.tools.includes(tool))
   return [...own, ...state.tools.filter(tool => !own.some(member => member.tool === tool)).map(tool => ({ id: tool, tool }))]
 }
 const helper = () => helpers().find(({ id }) => id === helperId) ?? helpers()[0]
@@ -755,7 +775,7 @@ at('aside-composer').addEventListener('submit', async event => {
     putBack()
     drawProjects()
     if (chat === here) at('aside-hint').textContent = error.message
-    else at('hint').textContent = `Not sent: your side question in "${chatOf(chat)?.title}". It is still there.`
+    else refuse(`Not sent: your side question in "${chatOf(chat)?.title}". It is still there.`)
   }
 })
 asideArea.input.addEventListener('keydown', sendOnEnter)
@@ -951,7 +971,8 @@ function drawOthers() {
   const wanted = at('search').value.toLowerCase()
   const rows = others.filter(({ tool, title, cwd }) => `${tool} ${title} ${cwd}`.toLowerCase().includes(wanted))
   at('others').replaceChildren(
-    ...rows.map(({ id, tool, session, title, cwd, at: used }) => {
+    ...rows.map(({ id, tool, session, title, cwd, at: used, error }) => {
+      if (error) return make('li', { textContent: error })
       const row = button('', () => bring({ id, tool, session }))
       row.append(make('span', { textContent: title || 'untitled' }), make('small', { textContent: [titleOf(tool), used && ago(used), cwd].filter(Boolean).join(' · ') }))
       return make('li', {}, row)
@@ -979,6 +1000,6 @@ at('invite').addEventListener('click', async () => {
 at('search').addEventListener('input', drawOthers)
 
 refresh()
-const clock = new Worker('/tick.js')
+const clock = new Worker(new URL('tick.js', import.meta.url))
 clock.onmessage = refresh
 clock.postMessage(POLL_MS)

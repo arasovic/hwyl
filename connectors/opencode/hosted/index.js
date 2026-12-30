@@ -37,12 +37,12 @@ export default {
     })
 
     await ctx.tool.hook('execute.before', async event => {
-      const { refuse } = await ask({ kind: 'call', tool: event.tool, input: event.input, session: event.sessionID, call: event.id })
+      const { refuse } = await ask({ kind: 'call', tool: event.tool, input: event.input, session: event.sessionID, message: event.messageID, call: event.id })
       if (refuse) throw new Error(refuse)
     })
     await ctx.permission.hook('evaluate', async event => {
       const { action, resources, metadata, effect, sessionID, source } = event
-      const said = await ask({ kind: 'permission', action, resources, metadata, effect, session: sessionID, call: source?.id }).catch(error => ({ effect: 'deny', message: error.message }))
+      const said = await ask({ kind: 'permission', action, resources, metadata, effect, session: sessionID, message: source?.messageID, call: source?.id }).catch(error => ({ effect: 'deny', message: error.message }))
       if (said.effect) event.effect = said.effect
       if (said.message) event.message = said.message
     })

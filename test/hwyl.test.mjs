@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+
+import { openPage } from '../lib/gate.mjs'
 
 const CLI = new URL('../bin/hwyl', import.meta.url).pathname
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'hwyl-test-')))
@@ -22,18 +24,16 @@ symlinkSync(process.execPath, join(root, 'bin', 'node'))
 const queued = join(root, 'queued.jsonl')
 const turns = join(root, 'turns.jsonl')
 const chatsFile = join(root, 'chats.json')
+// While this file is there, listing the models takes seconds.
+const slowModels = join(root, 'slow-models')
 // Stands for the codex command. It keeps what was queued, lists the chats of a file, and runs turns: the message picks what
 // a turn does.
 const codex = join(root, 'codex')
 writeFileSync(codex, String.raw`#!/usr/bin/env node
 const fs = require('node:fs')
 const [command, ...args] = process.argv.slice(2)
-const [queued, chatsFile, turns] = ${JSON.stringify([queued, chatsFile, turns])}
-if (command === 'queue') {
-  if (args[1] === 'broken') { process.stderr.write('no such thread'); process.exit(1) }
-  fs.appendFileSync(queued, JSON.stringify({ session: args[1], prompt: args[3] }) + '\n')
-  process.exit()
-}
+const [queued, chatsFile, turns, slowModels] = ${JSON.stringify([queued, chatsFile, turns, slowModels])}
+if (command !== 'app-server') process.exit(2)
 const say = message => process.stdout.write(JSON.stringify(message) + '\n')
 let threadId, opened, waiting, isSlow
 const end = (status, text) => {
@@ -48,6 +48,7 @@ const results = {
   'thread/start': () => ({ thread: { id: 'thread-' + process.pid } }),
   'thread/resume': ({ threadId }) => ({ thread: { id: threadId } }),
   'thread/fork': () => ({ thread: { id: 'copy-' + process.pid } }),
+  'thread/queue/add': ({ threadId: session, input }) => fs.appendFileSync(queued, JSON.stringify({ session, prompt: input[0].text }) + '\n'),
   'thread/backgroundTerminals/list': () => ({ data: [] }),
   'turn/start': () => ({ turn: { id: 'u' } }),
 }
@@ -55,7 +56,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
   const { id, method, params, result } = JSON.parse(line)
   if (!method) return waiting(result)
   if (id === undefined) return
+  if (params.threadId === 'broken') return say({ id, error: { message: 'no such thread' } })
   const value = results[method]?.(params) ?? {}
+  if (method === 'model/list' && fs.existsSync(slowModels)) return setTimeout(() => say({ id, result: value }), 2000)
   say({ id, result: value })
   if (method === 'initialize') say({ method: 'noise', params: {} })
   if (value.thread) {
@@ -79,9 +82,9 @@ chmodSync(codex, 0o755)
 
 const as = (tool, session) => ({ HWYL_ME: `${tool}:${session}` })
 
-function start(args, input = '', env = {}) {
+function start(args, input = '', env = {}, cli = CLI) {
   const { CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, CURSOR_CONVERSATION_ID, PI_SESSION_ID, OPENCODE_SESSION_ID, HWYL_ME, ...clean } = process.env
-  const child = spawn(process.execPath, [CLI, ...args], { cwd: root, env: { ...clean, PATH: join(root, 'bin') + ':/usr/bin:/bin', HWYL_HOME: home, CLAUDE_CONFIG_DIR: claudeConfig, CODEX_APP_RUNTIME_CLI_PATH: codex, COPILOT_CLI_PATH: join(root, 'no-copilot'), DSH_CLI_PATH: join(root, 'no-dsh'), ANTIGRAVITY_CLI_PATH: join(root, 'no-antigravity'), GROK_CLI_PATH: join(root, 'no-grok'), GROK_BUILD_PATH: join(root, 'no-grok'), OPENCODE_CLI_PATH: join(root, 'no-opencode'), ...env } })
+  const child = spawn(process.execPath, [cli, ...args], { cwd: root, env: { ...clean, PATH: join(root, 'bin') + ':/usr/bin:/bin', HWYL_HOME: home, CLAUDE_CONFIG_DIR: claudeConfig, CODEX_APP_RUNTIME_CLI_PATH: codex, COPILOT_CLI_PATH: join(root, 'no-copilot'), DSH_CLI_PATH: join(root, 'no-dsh'), ANTIGRAVITY_CLI_PATH: join(root, 'no-antigravity'), GROK_CLI_PATH: join(root, 'no-grok'), GROK_BUILD_PATH: join(root, 'no-grok'), OPENCODE_CLI_PATH: join(root, 'no-opencode'), ...env } })
   child.stdin.on('error', () => {})
   child.stdin.end(input)
   return child
@@ -113,7 +116,8 @@ const write = (path, value) => {
 }
 const read = path => JSON.parse(readFileSync(path, 'utf8'))
 const list = path => (existsSync(path) ? readdirSync(path).sort() : [])
-const said = () => list(inHome('messages')).map(name => read(inHome('messages', name)))
+// The other names are files that are still being written.
+const said = () => list(inHome('messages')).filter(name => name.endsWith('.json')).map(name => read(inHome('messages', name)))
 const lines = path => (existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [])
 const pushed = () => lines(queued)
 const taken = () => lines(turns)
@@ -300,9 +304,21 @@ test('wrong use is refused', async () => {
   assert.equal((await run(['tell', '--to', 'claude'], 'x')).code, 1)
   assert.equal((await run(['tell', '--to', 'claude'], 'x', as('codex', '../c'))).code, 1)
   assert.equal((await run(['reply', '../x'], 'x', as('codex', 'c'))).code, 1)
-  const missing = await run(['who', '--all'], '', { CODEX_APP_RUNTIME_CLI_PATH: join(root, 'nowhere') })
-  assert.equal(missing.code, 1)
-  assert.match(missing.stderr, /could not start Codex/)
+})
+
+test('without Codex, or with one that fails, the chats of the other tools can still join', async () => {
+  const codex = path => ({ CODEX_APP_RUNTIME_CLI_PATH: path })
+  const missing = await run(['who', '--all'], '', codex(join(root, 'nowhere')))
+  assert.deepEqual([missing.code, missing.stderr], [0, ''])
+  const broken = await run(['who', '--all'], '', codex(project))
+  assert.deepEqual([broken.code, /could not start Codex/.test(broken.stderr)], [0, true])
+})
+
+test('a tool without an open chat is not in Hwyl', async () => {
+  for (const tool of ['codex', 'antigravity', 'grok', 'opencode']) {
+    const { code, stderr } = await run(['tell', '--to', tool], 'hello', as('claude', 's1'))
+    assert.deepEqual([code, stderr.includes(`${tool} is not in Hwyl. The user can add an agent on the page`)], [3, true], stderr)
+  }
 })
 
 test('a session that joins goes to the last used chat of its folder, unless the user took it out', async () => {
@@ -331,23 +347,15 @@ test('a session that joins goes to the last used chat of its folder, unless the 
   assert.equal(chatOf(second), chatOf(first))
 })
 
-async function serve(t) {
-  const server = start(['serve'])
+async function serve(t, cli) {
+  const server = start(['serve'], '', {}, cli)
   const closed = new Promise(resolve => server.on('close', resolve))
   t.after(() => (server.kill(), closed))
-  // The page file of an earlier run may still be there.
-  const { port, key } = await until(async () => {
-    let page
-    try {
-      page = read(inHome('page.json'))
-    } catch {}
-    // Another Hwyl may have that port by now, and it has another key.
-    const { ok } = (page && (await fetch(`http://127.0.0.1:${page.port}/api/state`, { headers: { authorization: page.key } }).catch(() => undefined))) || {}
-    return ok && page
-  })
+  // The page file of an earlier run may still be there, and another program may have its port by now.
+  const { port, key } = await until(() => openPage(home))
   const call = async (method, path, value, headers = { authorization: key }) => {
     const response = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers, body: value && JSON.stringify(value) })
-    return { status: response.status, body: response.headers.get('content-type').includes('json') ? await response.json() : await response.text() }
+    return { status: response.status, path: new URL(response.url).pathname, body: response.headers.get('content-type').includes('json') ? await response.json() : await response.text() }
   }
   const api = async (method, path, value) => {
     const { status, body } = await call(method, `/api/${path}`, value)
@@ -389,16 +397,53 @@ test('an address from hwyl open gives the key once, and an odd request does no h
   await state()
 })
 
+test('hwyl open gives the browser an address where it kept nothing', async t => {
+  const { call, key } = await serve(t)
+  // Without a program on the PATH that opens a browser, Hwyl prints the address.
+  const open = async () => new URL(/http:\S+/.exec((await run(['open'], '', { PATH: join(root, 'bin') })).stderr)[0])
+  const { pathname, hash } = await open()
+  assert.match(pathname, /^\/[\da-f]{16}\/$/)
+  assert.match((await call('GET', pathname, undefined, {})).body, /<title>Hwyl/)
+  assert.deepEqual((await call('POST', '/api/key', { code: hash.slice('#code='.length) }, {})).body, { key })
+  assert.notEqual((await open()).pathname, pathname)
+  // A Hwyl 0.1.1 that still runs after an update has one address.
+  const { canProve, ...old } = read(inHome('page.json'))
+  writeFileSync(inHome('page.json'), JSON.stringify(old))
+  assert.equal((await open()).pathname, '/')
+})
+
+test('a change to the page shows at once, but after an update Hwyl hands out its own page until it closes', async t => {
+  const copy = join(root, 'copy')
+  for (const name of ['bin', 'connectors', 'lib', 'package.json', 'page']) cpSync(new URL('../' + name, import.meta.url), join(copy, name), { recursive: true })
+  const { call } = await serve(t, join(copy, 'bin', 'hwyl'))
+  const script = async () => (await call('GET', '/tick.js', undefined, {})).body
+  const first = await script()
+  writeFileSync(join(copy, 'page', 'tick.js'), 'changed')
+  assert.equal(await script(), 'changed')
+  // An update puts the next version into the same folder.
+  writeFileSync(join(copy, 'package.json'), JSON.stringify({ version: '99.0.0' }))
+  assert.equal(await script(), first)
+  rmSync(copy, { recursive: true })
+  assert.equal(await script(), first)
+})
+
 test('the page carries what the user writes to open sessions', async t => {
   setChats({ id: 'chat-1', name: 'Plan the launch', cwd: project })
   const { call, api, state } = await serve(t)
   assert.equal(statSync(inHome('page.json')).mode & 0o777, 0o600)
-  const { body: page } = await call('GET', '/', undefined, {})
+  const { body: page, path } = await call('GET', '/', undefined, {})
   assert.match(page, /<title>Hwyl/)
+  // Each load gets the files under a new path. What a browser kept from a stranger on this port is not there.
+  assert.match(path, /^\/[\da-f]{16}\/$/)
+  assert.notEqual((await call('GET', '/', undefined, {})).path, path)
   const text = async name => (await call('GET', `/${name}`, undefined, {})).body
   const parts = [...page.matchAll(/(?:href|src)="([^"]+)"/g), ...(await text('room.css')).matchAll(/url\(([^)]+)\)/g), ...(await text('room.js')).matchAll(/from '\.\/([^']+)'/g)].map(([, name]) => name)
   assert.ok(parts.length > 5)
-  for (const name of parts) assert.equal((await call('GET', `/${name}`, undefined, {})).status, 200, name)
+  for (const name of parts) for (const place of ['/', path]) assert.equal((await call('GET', place + name, undefined, {})).status, 200, name)
+  const script = await text('room.js')
+  assert.doesNotMatch(page + script, /['"]\/[\w-]+\.(js|css)['"]/)
+  // A font that loads later could be from a stranger, and draw a command as another one.
+  for (const [, family, file] of (await text('room.css')).matchAll(/@font-face \{ font-family: "([^"]+)"; src: url\(([^)]+)\)/g)) assert.ok(page.includes(`rel="preload" href="${file}"`) || script.includes(`document.fonts.load('1em "${family}"')`), family)
   for (const [method, path] of [['GET', '/api/state'], ['POST', '/api/messages'], ['DELETE', '/api/page']]) assert.equal((await call(method, path, undefined, {})).status, 401)
 
   const pi = enter('pi', 'p1', { cwd: project })
@@ -439,6 +484,9 @@ test('the page carries what the user writes to open sessions', async t => {
   await api('DELETE', 'members', { id: claude })
   assert.deepEqual((await state()).members.filter(member => member.chat === chat.id).map(({ id }) => id), [pi, 'codex-chat-1'])
   assert.deepEqual((await api('GET', others)).map(({ id }) => id), [claude])
+  // One tool that fails says so, next to the chats of the others.
+  writeFileSync(chatsFile, 'broken')
+  assert.deepEqual((await api('GET', others)).map(({ id, tool, error }) => id ?? [tool, error]), [claude, ['codex', 'Codex did not list its chats']])
   await api('POST', 'members', { chat: chat.id, id: claude })
   assert.equal((await state()).members.filter(member => member.chat === chat.id).length, 3)
 })
@@ -679,6 +727,14 @@ test('a side chat asks a copy, and the chat goes on without it', async t => {
   assert.equal((await state(chat)).aside, undefined)
 })
 
+test('the page learns which agent has no copy: a chat of the Grok Build app, which the grok command does not know', async t => {
+  const { api, state } = await serve(t)
+  const { id: chat } = await api('POST', 'chats', { cwd: project, team: [{ tool: 'grok' }, { tool: 'codex' }], to: ['codex'], text: 'Work' })
+  await run(['join'], '', as('grok', 'g1'))
+  await run(['join'], '', as('codex', 'c1'))
+  assert.deepEqual((await state(chat)).members.map(({ tool, isHosted, isApart }) => [tool, !!isHosted, isApart]).sort(), [['codex', false, false], ['codex', true, false], ['grok', false, true], ['grok', true, false]])
+})
+
 test('the user chooses the model and level of each agent, also in a running chat', async t => {
   const { api, call, state, says } = await serve(t)
   await api('POST', 'projects', { path: project })
@@ -686,6 +742,12 @@ test('the user chooses the model and level of each agent, also in a running chat
   assert.deepEqual(usual, { model: 'big', effort: 'xhigh' })
   assert.deepEqual(models.map(({ id, name, group, efforts }) => [id, name, group, efforts]), [['big', 'big', undefined, ['low', 'xhigh']], ['shop/small', 'small', 'shop', ['low', 'xhigh']]])
   assert.equal((await call('GET', '/api/models?tool=nothing')).status, 400)
+  // A browser has few connections for the page. A slow tool keeps none of them.
+  writeFileSync(slowModels, '')
+  t.after(() => rmSync(slowModels, { force: true }))
+  const slow = 'models?tool=codex&cwd='
+  assert.deepEqual(await api('GET', slow), { default: {}, models: [], isLoading: true })
+  assert.deepEqual((await until(async () => (offer => !offer.isLoading && offer)(await api('GET', slow)))).models, models)
 
   const team = [{ tool: 'codex', model: 'shop/small', effort: 'low' }, { tool: 'codex' }]
   assert.equal((await call('POST', '/api/chats', { cwd: project, team: [{ tool: 'codex', model: '--yolo' }], text: 'x' })).status, 400)

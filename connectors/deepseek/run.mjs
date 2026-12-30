@@ -5,19 +5,21 @@ import { basename, delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { connect } from '../../lib/acp.mjs'
+import { cleanEnv } from '../../lib/marks.mjs'
 
 const GATE = fileURLToPath(new URL('./gate.mjs', import.meta.url))
 const LIMIT_MS = 30_000
 // DeepSeek Harness gives itself five seconds to shut down.
 const CLOSE_MS = 7000
 const ACTIVITY_CHARS = 40
-const TRACED = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update'])
+// A message and a thought come in blocks. The transcript gets them whole, under these names.
+const WHOLE = { agent_message_chunk: 'agent_message', agent_thought_chunk: 'agent_thought' }
+const TRACED = new Set([...Object.keys(WHOLE), 'tool_call', 'tool_call_update'])
 const NO_GATE = 'DeepSeek Harness did not load the part of Hwyl that asks you before a push. Update it.'
-// What a session around Hwyl leaves behind.
-const PARENT_MARKS = /^(DSH_(SESSION_ID|SHELL|PROFILE|PROFILE_DIR|INSTALL_DIR|NODE_EXECUTABLE)|CODEX_(THREAD_ID|SESSION_ID)|CLAUDECODE|CLAUDE_CODE_(SESSION_ID|ENTRYPOINT|CHILD_SESSION)|PI_SESSION_(ID|FILE)|COPILOT_AGENT_SESSION_ID|AI_AGENT)$/
-// DeepSeek Harness takes variables with KEY in the name away from commands. What it leaves of git's settings in the
-// environment, such as those of the Codex app, would then stop every git command.
-const GIT_SETTINGS = /^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$/
+// What else a session of DeepSeek Harness around Hwyl leaves behind, and git's settings in the environment, such as those of
+// the Codex app. DeepSeek Harness takes variables with KEY in the name away from commands, and what is left of these
+// settings would then stop every git command.
+const PARENT_MARKS = /^(DSH_(SHELL|PROFILE|PROFILE_DIR|INSTALL_DIR|NODE_EXECUTABLE)|GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+))$/
 // The desktop and the web app keep the user's providers and default model in their profile. Hwyl's sessions use them too.
 const SETUPS = ['desktop', 'web']
 
@@ -41,8 +43,6 @@ function cliPath() {
 }
 
 export const isInstalled = () => !!cliPath()
-
-const ownEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !PARENT_MARKS.test(name) && !GIT_SETTINGS.test(name)))
 
 // A side chat resumes a copy of the session in a folder of its own, so the session stays as it is.
 function copy(session, folder) {
@@ -73,7 +73,7 @@ function start({ cwd, env, session, config, onAsk, onUpdate }) {
   }
   const setup = SETUPS.map(profile => join(home(), 'profiles', profile, 'cordis.patch.yml')).find(existsSync)
   const args = ['--profile', 'acp', ...(setup ? ['--patch', setup] : []), '--patch', overlay]
-  const child = spawn(command, args, { cwd, env: { ...ownEnv(), ...env }, stdio: ['pipe', 'pipe', 'pipe', 'ipc'] })
+  const child = spawn(command, args, { cwd, env: { ...cleanEnv(PARENT_MARKS), ...env }, stdio: ['pipe', 'pipe', 'pipe', 'ipc'] })
   let ready
   const started = new Promise((resolve, reject) => (ready = { resolve, reject }))
   // Who waits for it gets the error. A process that ends before anybody does must not crash Hwyl.
@@ -163,10 +163,27 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   let sessionId = session
   let turn
   let closing
+  // The message or the thought that is still coming in.
+  let said
+
+  function flush() {
+    if (said) onEvent?.(said)
+    said = undefined
+  }
+
+  function trace(update) {
+    const { messageId, content } = update
+    const sessionUpdate = content?.type === 'text' ? WHOLE[update.sessionUpdate] : undefined
+    if (said?.sessionUpdate !== sessionUpdate || said?.messageId !== messageId) flush()
+    if (sessionUpdate) said = { sessionUpdate, messageId, content: { type: 'text', text: (said?.content.text ?? '') + content.text } }
+    else if (TRACED.has(update.sessionUpdate)) onEvent?.(update)
+    // Between two turns nothing would come to end it.
+    if (!turn) flush()
+  }
 
   function notice({ sessionId: id, update }) {
     if (id !== sessionId) return
-    if (TRACED.has(update.sessionUpdate)) onEvent?.(update)
+    trace(update)
     if (update.sessionUpdate === 'tool_call') onActivity?.(activity(update))
     if (update.sessionUpdate === 'tool_call_update') onActivity?.(undefined)
     // A message is one step of the model. The last one with words is the answer.
@@ -180,6 +197,7 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   const dsh = start({ cwd, env, session, config: { aside: !!isAside, instructions }, onAsk: question => !turn?.stopped && ask(question), onUpdate: notice })
 
   function finish(status, text) {
+    flush()
     turn?.resolve({ status, text })
     turn = undefined
     onActivity?.(undefined)

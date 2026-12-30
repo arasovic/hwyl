@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
+import { cleanEnv } from '../../lib/marks.mjs'
 import { ONLY_READ } from '../../lib/reading.mjs'
 import { commandQuestion, isReadingCall, isReadingPermission, permissionQuestion, questionOf, toolQuestion } from './calls.mjs'
 import { checkedCli, client, inFolder } from './opencode.mjs'
@@ -18,6 +19,7 @@ export { isInstalled } from './opencode.mjs'
 
 const HOSTED = fileURLToPath(new URL('./hosted', import.meta.url))
 const GATE_ID = 'hwyl-gate'
+const ASIDE = 'Hwyl side chat'
 const LIMIT_MS = 30_000
 const CLOSE_MS = 5000
 const EXIT_MS = 1000
@@ -31,14 +33,16 @@ const REASON_CHARS = 300
 const LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 const REFUSED = 'The user did not allow this. Do not look for another way.'
 const STOPPED = 'The user pressed Stop.'
+const NO_MOVE = 'Stay in the folder of this session. Name the path of each file, and the folder of each command.'
 const NO_QUESTIONS = 'Nobody can answer this here. End your answer with one line: QUESTION FOR USER: <question> [choice | choice]'
 const NO_GATE = 'OpenCode did not load the part of Hwyl that asks you before a push. Update it, and check that no setting of yours turns plugins off.'
 const NO_MODEL = 'OpenCode has no model to use. Sign in with "opencode auth login", or add one to its settings.'
-// What a session around Hwyl leaves behind.
-const PARENT_MARKS = /^(OPENCODE|AGENT|OPENCODE_(SESSION_ID|TERMINAL|PROCESS_ROLE|RUN_ID)|CODEX_(THREAD_ID|SESSION_ID)|CLAUDECODE|CLAUDE_CODE_(SESSION_ID|ENTRYPOINT|CHILD_SESSION)|PI_SESSION_(ID|FILE)|COPILOT_AGENT_SESSION_ID|DSH_SESSION_ID|ANTIGRAVITY_CONVERSATION_ID|CURSOR_(AGENT|CONVERSATION_ID)|AI_AGENT)$/
+// What else a session of OpenCode around Hwyl leaves behind.
+const PARENT_MARKS = /^(OPENCODE|AGENT|OPENCODE_(TERMINAL|PROCESS_ROLE|RUN_ID))$/
 
 // The user's OPENCODE_CONFIG_CONTENT with Hwyl's plugin added. It counts more than their settings files, and it comes
-// last, so its word on a call is the last one. OpenCode takes comments and trailing commas in it.
+// last, so its word on a call is the last one. OpenCode takes comments and trailing commas in it. With automations on, this
+// server would run those of the user when no other OpenCode does, and Hwyl would refuse or stop what they do.
 function configContent(own) {
   const plain = text => text.replace(/("(?:[^"\\]|\\.)*")|\/\/.*|\/\*[^]*?\*\//g, (found, string) => string ?? '').replace(/("(?:[^"\\]|\\.)*")|,(?=\s*[}\]])/g, (found, string) => string ?? '')
   let config = {}
@@ -47,16 +51,32 @@ function configContent(own) {
   } catch {
     throw new Error('OPENCODE_CONFIG_CONTENT is not valid JSON, so Hwyl does not start OpenCode')
   }
-  return JSON.stringify({ ...config, plugins: [...(config.plugins ?? []), HOSTED] })
+  return JSON.stringify({ ...config, plugins: [...(config.plugins ?? []), HOSTED], automations: false })
+}
+
+// Whether open() marked this session as a side chat, and the Hwyl of it is gone. Without a mark kill() fails in another way.
+// A fork that the user made of it has the mark too, but another title.
+function isLeft({ title, metadata }) {
+  try {
+    process.kill(metadata?.hwylAside, 0)
+  } catch (error) {
+    return title === ASIDE && error.code === 'ESRCH'
+  }
+}
+
+// A side chat is deleted when it ends. When Hwyl was killed before that, the next server does it.
+// shortcut: a copy stays when Hwyl is killed between the fork and the mark, until OpenCode takes metadata for a fork.
+async function deleteLeftovers(api) {
+  const { data } = await api('GET', '/api/session?' + new URLSearchParams({ search: ASIDE, limit: 1000 }))
+  await Promise.all(data.filter(isLeft).map(({ id }) => api('DELETE', `/api/session/${id}`)))
 }
 
 // Starts "opencode serve". It ends when its input does, so also when Hwyl ends without a word.
 async function serve({ cwd, env, gate }) {
   const command = await checkedCli()
   const password = randomBytes(24).toString('hex')
-  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !PARENT_MARKS.test(name)))
   const own = { OPENCODE_SERVER_PASSWORD: password, OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_CONFIG_CONTENT: configContent(process.env.OPENCODE_CONFIG_CONTENT), ...gate }
-  const child = spawn(command, ['serve', '--stdio', '--port', '0'], { cwd, env: { ...inherited, ...env, ...own } })
+  const child = spawn(command, ['serve', '--stdio', '--port', '0'], { cwd, env: { ...cleanEnv(PARENT_MARKS), ...env, ...own } })
   let errors = ''
   child.stderr.setEncoding('utf8').on('data', chunk => (errors = (errors + chunk).slice(-REASON_CHARS)))
   child.stdin.on('error', () => {})
@@ -90,7 +110,9 @@ async function serve({ cwd, env, gate }) {
     await stop()
     throw error
   }).finally(() => clearTimeout(timer))
-  return { api: client(url, password), exited, stop, gone }
+  const api = client(url, password)
+  await deleteLeftovers(api).catch(() => {})
+  return { api, exited, stop, gone }
 }
 
 // Resolves when the server has loaded Hwyl's plugin for a folder. It comes last, after the plugins of the user.
@@ -173,8 +195,8 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   let closing
   // Set by Stop, until the next message.
   let isHalted = false
-  // The calls that may run, by their id.
-  const passed = new Set()
+  // The calls that may run. Some models count their calls anew in each message, so an id alone could be the one of another call.
+  const passed = new Map()
   const settled = new Set()
 
   async function yesTo(question) {
@@ -186,20 +208,28 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   }
 
   // What hosted/ asks before a call, when OpenCode checks a permission, and for each request to the model.
-  async function judge({ kind, session: of, tool, input, call, directory: at, ...permission }) {
+  async function judge({ kind, session: of, tool, input, message, call, directory: at, ...permission }) {
     if (kind === 'context') return of === sessionId && instructions ? { system: instructions } : {}
+    const name = message + ' ' + call
     if (kind === 'call') {
       if (isHalted || closing) return { refuse: STOPPED }
       if (isAside) return isReadingCall(tool, input) ? {} : { refuse: ONLY_READ }
       if (tool === 'question') return { refuse: NO_QUESTIONS }
+      // OpenCode would not say where the session works then, and Hwyl would look for its files in the wrong folder.
+      if (tool === 'cd') return { refuse: NO_MOVE }
       const question = questionOf(tool, input, { project: cwd, cwd: at })
       if (question && !(await yesTo(question))) return { refuse: isHalted ? STOPPED : REFUSED }
-      passed.add(call)
+      passed.set(name, { tool, input, message, isAsked: !!question })
       return {}
     }
+    // The settings of the user or a plugin of theirs said no, and a yes on the page does not change that.
+    if (permission.effect === 'deny') return {}
     const again = permission.effect === 'ask' ? { effect: 'allow' } : {}
     if (isAside) return isReadingPermission(permission) ? again : { effect: 'deny', message: ONLY_READ }
-    const question = permissionQuestion(permission, { project: cwd, cwd: at, isCleared: passed.has(call) })
+    const own = passed.get(name)
+    // What a script calls is checked under the id of the script, so each call of the same message can be the one.
+    const inner = own?.tool === 'execute' ? [...passed.values()].filter(other => other.message === own.message) : []
+    const question = permissionQuestion(permission, { project: cwd, cwd: at, calls: [own, ...inner] })
     if (question) return (await yesTo(question)) ? { effect: 'allow' } : { effect: 'deny', message: REFUSED }
     // Every call was judged before it started. What OpenCode would ask about it again is answered here.
     return again
@@ -261,9 +291,10 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     // A side chat runs a copy, or a new session, that is kept out of the user's list and deleted at the end.
     if (isAside) {
       await ready(server, cwd)
-      found = (session ? await api('POST', `/api/session/${session}/fork`, {}) : await api('POST', '/api/session', { location, title: 'Hwyl side chat' })).data
+      const metadata = { hwylAside: process.pid }
+      found = (session ? await api('POST', `/api/session/${session}/fork`, {}) : await api('POST', '/api/session', { location, title: ASIDE, metadata })).data
       sessionId = found.id
-      await api('PATCH', `/api/session/${sessionId}`, { archived: true })
+      await api('PATCH', `/api/session/${sessionId}`, { title: ASIDE, metadata: { ...found.metadata, ...metadata }, archived: true })
     } else if (session) {
       found = (await api('GET', `/api/session/${session}`)).data
     } else {

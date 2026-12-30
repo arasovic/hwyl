@@ -1,28 +1,39 @@
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { promisify } from 'node:util'
+import { exchange } from '../../lib/exchange.mjs'
 
 const LIST_MS = 15_000
 // The desktop app's own build comes first: it matches the version of the chats it stores.
 const APP = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
 export const codex = process.env.CODEX_APP_RUNTIME_CLI_PATH || (existsSync(APP) ? APP : 'codex')
+export const START = { clientInfo: { name: 'hwyl', title: 'Hwyl', version: '0' }, capabilities: { experimentalApi: true } }
 
+// The call that "codex queue" makes. The command itself takes the text as an argument, and other users of the computer can
+// read those.
+// shortcut: where a Codex daemon runs, the command talks to it, and this writes into its store, which it reads every 10
+// seconds. When that is too slow, speak WebSocket on the daemon's socket.
 export async function push(session, text) {
+  const messages = [
+    { id: 1, method: 'initialize', params: START },
+    { method: 'initialized' },
+    { id: 2, method: 'thread/queue/add', params: { threadId: session, input: [{ type: 'text', text, text_elements: [] }], clientUserMessageId: randomUUID() } },
+  ]
   try {
-    await promisify(execFile)(codex, ['queue', '--thread', session, '--message', text])
+    await exchange(codex, ['app-server'], messages, [2], ({ id, result, error }) => ({ id, result, error: error?.message }))
   } catch (error) {
-    throw new Error(`Codex did not take the message: ${String(error.stderr || error.message).trim()}`)
+    throw new Error(`Codex did not take the message: ${error.message}`)
   }
 }
 
 const oneLine = text => String(text ?? '').replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 80)
 
-// The user's recent chats, newest first, from Codex itself.
+// The user's recent chats, newest first, from Codex itself. None when Codex is not on this computer.
 export async function sessions() {
   const child = spawn(codex, ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'] })
-  const failed = new Promise((_, reject) => {
-    child.on('error', error => reject(new Error(`could not start Codex: ${error.message}`)))
+  const failed = new Promise((resolve, reject) => {
+    child.on('error', error => (error.code === 'ENOENT' ? resolve([]) : reject(new Error(`could not start Codex: ${error.message}`))))
     child.on('exit', () => reject(new Error('Codex did not list its chats')))
     setTimeout(() => child.kill(), LIST_MS).unref()
   })

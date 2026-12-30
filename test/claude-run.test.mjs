@@ -91,6 +91,19 @@ for (const [answer, behavior] of [[true, 'allow'], [false, 'deny']]) {
   })
 }
 
+test('a tool that is not for the work in the project is asked about with all it gets, also when that has a command', async t => {
+  const asked = []
+  const agent = await start({ ask: async question => (asked.push(question), false) })
+  t.after(() => agent.close())
+  const input = '{"command":"ls","target":"production"}'
+  for (const tool of ['mcp__ops__run', 'PublishPlugin', 'RemoteTrigger', 'ToolOfTomorrow']) {
+    assert.match((await agent.send(`tool can_use_tool ${tool} ${input}`)).text, /deny/)
+    assert.deepEqual(asked.splice(0), [{ tool, title: 'Claude wants to use ' + tool, detail: input }])
+  }
+  for (const tool of ['Bash', 'Monitor', 'Edit', 'Write', 'WebFetch', 'Agent', 'Skill']) assert.match((await agent.send(`tool can_use_tool ${tool} ${input}`)).text, /allow/)
+  assert.deepEqual(asked, [])
+})
+
 test('interrupt during a turn and during a question', async () => {
   const asked = Promise.withResolvers()
   const agent = await start({ ask: () => (asked.resolve(), new Promise(() => {})) })

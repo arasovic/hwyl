@@ -1,44 +1,35 @@
 // Which call of an OpenCode tool needs the user, for the sessions that Hwyl keeps (hosted/) and those that join (joined/).
-import { realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { resolve } from 'node:path'
 
 import { isHwylMessage } from '../../lib/gate.mjs'
+import { isInside } from '../../lib/inside.mjs'
 import { isReading } from '../../lib/reading.mjs'
 import { isRisky } from '../../lib/risky.mjs'
 
 const DETAIL_CHARS = 2000
 const EDITS = new Set(['write', 'edit', 'patch'])
-// "execute" runs JavaScript that can only call other tools and the web, and each of those is judged by itself.
+// "execute" runs JavaScript that can only call other tools, the web and, with a setting of OpenCode, files. Each of those is
+// judged by itself.
 const READS = new Set(['read', 'glob', 'grep', 'webfetch', 'websearch', 'skill', 'execute'])
 // These stay inside the session, or what they start is judged call by call.
-const SAFE = new Set([...READS, 'subagent', 'todowrite', 'todoread', 'cancel', 'cd'])
+const SAFE = new Set([...READS, 'subagent', 'todowrite', 'todoread', 'cancel'])
 // Every other name is a tool of a server or a plugin, or one of OpenCode's that reaches outside the session.
-const OWN = new Set([...SAFE, ...EDITS, 'shell', 'question'])
+const OWN = new Set([...SAFE, ...EDITS, 'shell', 'question', 'cd'])
 // What is written here can make git or OpenCode run a program, or change what OpenCode asks about.
 const GUARDED = /^(\.git|\.opencode|opencode\.jsonc?)$/i
 const LOOKS = /^(GET|HEAD|OPTIONS)$/i
 // Code Mode and the shell can drive OpenCode itself through this, also to answer its permission requests.
 const DRIVES = /^opencode api (?!(GET|HEAD|OPTIONS)\b)/i
 
-// Follows links, also for a file that is not there yet.
-function real(path) {
-  try {
-    return realpathSync(path)
-  } catch {
-    return dirname(path) === path ? path : join(real(dirname(path)), basename(path))
-  }
-}
+// What isInside() would look for in the wrong place: OpenCode takes a URL for the name of a folder, and with its setting for
+// machines "gpu:~/x" is on another computer.
+const ELSEWHERE = /^(file:|[^/:]{2,}:([/~\\]|[a-z]:[/\\]))/i
+const isOutside = (file, project, cwd) => ELSEWHERE.test(file) || !isInside(file, project, cwd, GUARDED)
+const isAway = input => !!input?.machine || ELSEWHERE.test(input?.workdir)
 
-function isOutside(file, project, cwd) {
-  if (typeof file !== 'string' || !file) return true
-  const way = relative(real(project), real(resolve(cwd, file.replace(/^~(?=\/|$)/, homedir()))))
-  const parts = way.split(sep)
-  return isAbsolute(way) || parts[0] === '..' || parts.some(part => GUARDED.test(part))
-}
-
-// The files of a patch. More lines than OpenCode takes as headers may count, never fewer.
-const patched = text => [...String(text ?? '').matchAll(/^\s*\*\*\* (?:(?:Add|Update|Delete) File|Move to):(.*)$/gm)].map(([, path]) => path.trim())
+// The files of a patch. More lines than OpenCode takes as headers may count, never fewer. A name ends at the line feed only.
+const patched = text => [...String(text ?? '').matchAll(/^\s*\*\*\* (?:(?:Add|Update|Delete) File|Move to):([^\n]*)/gm)].map(([, path]) => path.trim())
+const filesOf = (tool, input) => (tool === 'patch' ? patched(input?.patchText) : [input?.path])
 
 export const toolQuestion = (tool, input) => ({ tool, title: 'OpenCode wants to use ' + tool, detail: JSON.stringify(input ?? {}).slice(0, DETAIL_CHARS) })
 export const commandQuestion = command => ({ command, title: 'OpenCode wants to run a command', detail: command })
@@ -46,26 +37,35 @@ const editQuestion = (tool, files) => ({ tool, title: 'OpenCode wants to change 
 
 const riskyCommand = command => (isRisky(command) && !isHwylMessage(command) ? commandQuestion(command) : undefined)
 
-// A session that Hwyl keeps. `project` is its folder, `cwd` where OpenCode works now, which the model can change.
+// A session that Hwyl keeps. `project` is its folder, `cwd` the one of the session that calls, which can be another one.
 export function questionOf(tool, input, { project, cwd = project }) {
-  // With "machine" a call works on another computer.
-  if (tool === 'shell' && typeof input?.command === 'string' && !input.machine) return riskyCommand(input.command)
+  if (tool === 'shell' && typeof input?.command === 'string') {
+    const question = riskyCommand(input.command)
+    // On another computer each command needs the user.
+    if (question || !isAway(input)) return question
+  }
   if (EDITS.has(tool)) {
-    const files = tool === 'patch' ? patched(input?.patchText) : [input?.path]
+    const files = filesOf(tool, input)
     const isOwn = !input?.machine && files.length > 0 && files.every(file => !isOutside(file, project, cwd))
     return isOwn ? undefined : editQuestion(tool, files)
   }
   if (!SAFE.has(tool)) return toolQuestion(tool, input)
 }
 
-// What OpenCode checks while a tool runs, for what the call of the tool does not show.
-export function permissionQuestion({ action, resources, metadata }, { project, cwd = project, isCleared }) {
+// What OpenCode checks while a tool runs, for what the call of the tool does not show. "calls" has the call that OpenCode names
+// and, when that is a script, all that the script can have called.
+export function permissionQuestion({ action, resources, metadata, effect }, { project, cwd = project, calls = [] }) {
   if (action === 'shell' && resources.some(resource => DRIVES.test(resource))) return toolQuestion('opencode api', { resources })
   if (action === 'webfetch' && metadata?.method && !LOOKS.test(metadata.method)) return toolQuestion(`fetch ${metadata.method}`, metadata)
-  if (action === 'edit' && !isCleared && resources.some(file => isOutside(file, project, cwd))) return editQuestion('edit', resources)
+  // An edit was judged by its call. A script can also write by itself, so there only the files of the edits that it called were.
+  const isJudged = file => EDITS.has(calls[0]?.tool) || calls.some(call => EDITS.has(call?.tool) && filesOf(call.tool, call.input).some(path => resolve(cwd, String(path)) === resolve(cwd, file)))
+  if (action === 'edit' && resources.some(file => isOutside(file, project, cwd) && !isJudged(file))) return editQuestion('edit', resources)
+  // A tool, so that "Always" on the page holds for all of these. A command that was asked about got its yes as a whole.
+  const commands = calls.filter(call => call?.tool === 'shell' && !call.isAsked && !isReadingCall('shell', call.input)).map(({ input }) => input.command)
+  if (action === 'external_directory' && effect === 'ask' && commands.length) return { tool: action, title: 'OpenCode wants to run a command outside the project', detail: `${commands.join('\n')}\n\nin ${resources.join('\n')}` }
 }
 
-export const isReadingCall = (tool, input) => (tool === 'shell' ? !input?.machine && isReading(input?.command) : READS.has(tool))
+export const isReadingCall = (tool, input) => (tool === 'shell' ? !isAway(input) && isReading(input?.command) : READS.has(tool))
 
 export function isReadingPermission({ action, resources, metadata }) {
   if (action === 'edit') return false
@@ -79,6 +79,5 @@ export function joinedQuestion(tool, input) {
   if (!OWN.has(tool)) return toolQuestion(tool, input)
 }
 
-// What the settings of the user ask about in such a session. It goes as a tool, so that the page asks also about a command
-// that is not risky, and "Always" there holds for this kind of call.
+// What the settings of the user ask about in such a session. It goes as a tool, so that "Always" there holds for this kind of call.
 export const askedQuestion = (action, resources) => ({ tool: action, title: action === 'shell' ? 'OpenCode wants to run a command' : 'OpenCode wants to use ' + action, detail: resources.join('\n').slice(0, DETAIL_CHARS) })

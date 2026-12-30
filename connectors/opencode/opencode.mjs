@@ -7,13 +7,15 @@ import { delimiter, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
+import joined from './joined/index.js'
+
 const LIMIT_MS = 30_000
 const PROBE_MS = 3000
 // How long a server takes to load the plugins of a folder.
 const LOAD_MS = 10_000
 const TITLE_CHARS = 80
-// The id of the plugin that "hwyl setup" links, see joined/.
-const JOINED = 'hwyl'
+// The id of the plugin that "hwyl setup" links, see joined/. The folder of its Hwyl follows.
+const JOINED = 'hwyl:'
 
 const executable = path => {
   try {
@@ -93,13 +95,14 @@ export async function sessions() {
   }
 }
 
-// Whether the service asks on Hwyl's page about the sessions of this folder. It loads plugins when a folder is first used.
-async function hasJoinedPlugin(api, directory) {
+// The plugin with which the service asks on Hwyl's page about the sessions of this folder. It loads plugins when a folder is
+// first used.
+async function joinedPlugin(api, directory) {
   for (const end = Date.now() + LOAD_MS; ; await sleep(200)) {
     const { data } = await api('GET', inFolder('/api/plugin', directory))
-    const status = data.find(plugin => plugin.id === JOINED)?.state.status
-    if (status === 'active') return true
-    if (status === 'failed' || Date.now() > end) return false
+    const plugin = data.find(({ id }) => id?.startsWith(JOINED))
+    if (plugin?.state.status === 'active') return plugin
+    if (plugin?.state.status === 'failed' || Date.now() > end) return
   }
 }
 
@@ -111,6 +114,8 @@ export async function push(session, text) {
   const api = (await service()) ?? refuse('its background service is not running. Start "opencode", then send it again')
   const { data } = await api('GET', `/api/session/${encodeURIComponent(session)}`).catch(error => refuse(error.message))
   if (data.time.archived) refuse('this session is archived')
-  if (!(await hasJoinedPlugin(api, data.location.directory))) refuse('it does not have the part of Hwyl that asks you before a push. Run "hwyl setup", then "opencode service restart"')
+  const plugin = (await joinedPlugin(api, data.location.directory)) ?? refuse('it does not have the part of Hwyl that asks you before a push. Run "hwyl setup", then "opencode service restart"')
+  const [theirs, ours] = [plugin.id, joined.id].map(id => id.slice(JOINED.length))
+  if (theirs !== ours) refuse(`the part of Hwyl that asks you before a push looks into ${theirs} and not into ${ours}. Run "opencode service restart" where HWYL_HOME is ${ours}`)
   await api('POST', `/api/session/${data.id}/prompt`, { text, delivery: 'queue' }).catch(error => refuse(error.message))
 }

@@ -4,7 +4,7 @@ Hwyl comes with Claude Code, Codex, Pi, GitHub Copilot, DeepSeek Harness, Antigr
 
 ## Hwyl starts it
 
-Write `connectors/<tool>/run.mjs` and name the tool in `lib/tools.mjs`. The file exports `isInstalled()`, `models()` and `run()`. Hwyl shows the id with a capital letter. For a name that needs more, give the entry a `name`.
+Write `connectors/<tool>/run.mjs` and name the tool in `lib/tools.mjs`. When its commands find a session id in a variable, name that one in `lib/marks.mjs`. The file exports `isInstalled()`, `models()` and `run()`. Hwyl shows the id with a capital letter. For a name that needs more, give the entry a `name`.
 
 ```js
 models({ cwd })
@@ -39,7 +39,7 @@ Write every file under another name first and rename it, so that nobody reads ha
 3. **Answer.** When that turn ends, write `messages/<new id>.json`:
    `{ ...reply, id, at, status, text }`. The new id is the time in milliseconds, padded to 15 digits, a dash, and six random characters. `status` and `text` are the same as for `send` above.
 4. **Leave.** Remove `members/<id>.json` when the session ends. Answer what is still in the inbox with `status: "error"`.
-5. **Speak first.** The session talks to others with the `hwyl` command, which [its skill](../connectors/claude/skills/ask-agents/SKILL.md) explains to it. Set `HWYL_ME=<tool>:<session id>` for the commands it runs, unless `bin/hwyl` already knows the tool.
+5. **Speak first.** The session talks to others with the `hwyl` command, which [its skill](../connectors/claude/skills/ask-agents/SKILL.md) explains to it. Set `HWYL_ME=<tool>:<session id>` for the commands it runs, unless `lib/marks.mjs` already knows the tool.
 
 The part of a prompt after the line `--- Hwyl ---` is for the agent. When your tool lets you draw messages, hide it from the user.
 
@@ -47,11 +47,11 @@ A tool that takes messages from outside, as Codex does, needs no connector insid
 
 ## A joined session asks the user
 
-A hook inside the tool can put a question on Hwyl's page before something runs, as `connectors/grok/gate.mjs`, `connectors/antigravity/joined.mjs` and the OpenCode plugin in `connectors/opencode/joined` do. They share `lib/gate.mjs`.
+A hook inside the tool can put a question on Hwyl's page before something runs, as `connectors/grok/joined.mjs`, `connectors/antigravity/joined.mjs` and the OpenCode plugin in `connectors/opencode/joined` do. They share `lib/gate.mjs`.
 
-- Read `port` and `key` from `page.json` in Hwyl's folder, and send `POST /api/hook` to `127.0.0.1` with the key in the `authorization` header.
+- Read `port` and `key` from `page.json` in Hwyl's folder, and send `POST /api/hook` to `127.0.0.1` with the key in the `authorization` header. Another program can have the port once Hwyl is closed. So first send `GET /api/proof?of=<random text>` without the key, and go on only when the answer is the HMAC-SHA256 of `<port> <random text>` with that key, in base64. `openPage()` in `lib/gate.mjs` does this.
 - The body is `{ member, command, title, detail }` for a risky command, or `{ member, tool, title, detail }` for a tool with unknown effects. `member` is the id of the joined session.
-- The request stays open until the user chooses, and answers `{ yes: true }` or `{ yes: false }`. A command that `lib/risky.mjs` does not know gets `true` at once, and so does a tool that the user allowed for good.
-- Any other status means that Hwyl cannot ask, for example when the session is in no open chat. Close the request to take the question away.
+- The request stays open until the user chooses, and answers `{ yes: true }` or `{ yes: false }`. Every command waits for the user, so first ask `isRisky()` in `lib/risky.mjs` whether it has to. A tool that the user allowed for good gets `true` at once.
+- Any other status means that Hwyl cannot ask, for example when the session is in no open chat. When the connection ends while the question waits, the user did not say yes, so the call runs only if your tool then asks them itself. Close the request to take the question away.
 - Give the hook a time limit in the tool that is longer than your own wait, and say no when your wait ends. Some tools let a call run when a hook fails or runs out of time.
 - A tool whose sandbox cannot run Hwyl lets the hook send the message, as `connectors/antigravity/joined.mjs` does. For the form that `isHwylMessage()` accepts, and nothing else, the hook runs Hwyl itself and replaces the command with one that only prints what Hwyl said.
