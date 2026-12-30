@@ -11,6 +11,7 @@
 //   over             The version of this agent takes the page. This step and the ones above make the answers too.
 // `at` names the moment after a step. The page stands still there with ?at=talk in its address, for pictures and checks.
 // A text can be a function of what is true on this screen, see `facts` in show.js. By its name in `now` show.js finds it again, to change it with the screen or to see if it is there.
+import { agents } from './agents.js'
 
 const sides = {
   dark: {
@@ -80,10 +81,10 @@ export const copied = scheme => ({ from: sides[scheme].winner, to: 'you', text: 
 
 // What you can ask on the finished page, and what the agents say then. The facts are those of the README.
 export const questions = scheme => {
-  const { winner, loser, instead } = sides[scheme]
+  const { winner, loser, instead } = sides[scheme], everyone = new Intl.ListFormat('en-GB').format(agents.map(agent => agent.name))
   return {
     'What can it do?': [
-      { from: winner, to: 'you', text: 'One of us writes, one reviews, one tests.' },
+      { from: winner, to: 'you', text: `We are ${everyone}. One of us writes, one reviews, one tests.` },
       { from: loser, to: 'you', text: 'You no longer copy our answers between windows.' },
       { from: 'pi', to: 'you', text: 'You can also ask one of us alone, in a side chat.' },
       { from: loser, to: 'pi', text: 'Did they ask about me?' },

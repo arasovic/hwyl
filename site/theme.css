@@ -24,3 +24,8 @@
 .claude { --c: light-dark(#cb4a20, #ff8a65) }
 .codex { --c: light-dark(#2a5be0, #7aa5ff) }
 .pi { --c: light-dark(#0b8359, #4fdba6) }
+.copilot { --c: light-dark(#7b3fd1, #c39bff) }
+.deepseek { --c: light-dark(#b82c74, #ff85bd) }
+.antigravity { --c: light-dark(#5b7300, #b9d45a) }
+.grok { --c: light-dark(#0a7488, #5ccfe6) }
+.opencode { --c: light-dark(#53607c, #a9b4d4) }

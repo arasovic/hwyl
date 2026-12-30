@@ -10,4 +10,9 @@ export const agents = [
   { id: 'claude', name: 'Claude', full: 'Claude Code', look: 'light', alone: 'Done. I made it light.', mark: 'M' + burst.join('L') + 'Z' },
   { id: 'codex', name: 'Codex', look: 'dark', alone: 'Done. I made it dark.', mark: 'M50 4 90 27V73L50 96 10 73V27Z' },
   { id: 'pi', name: 'Pi', look: 'draft', alone: 'Which one do I test?', mark: 'M6 12H94V34H82V92H60V34H40V92H18V34H6Z' },
+  { id: 'copilot', name: 'Copilot', full: 'GitHub Copilot', mark: 'M30 20H70C86 20 94 30 94 46V60C94 76 78 86 50 86S6 76 6 60V46C6 30 14 20 30 20ZM34 48V68H44V48ZM56 48V68H66V48Z' },
+  { id: 'deepseek', name: 'DeepSeek', full: 'DeepSeek Harness', mark: 'M50 94C48 74 42 64 28 58C14 52 4 38 4 14C24 12 42 22 50 42C58 22 76 12 96 14C96 38 86 52 72 58C58 64 52 74 50 94Z' },
+  { id: 'antigravity', name: 'Antigravity', mark: 'M4 92C20 88 27 8 50 8S80 88 96 92C78 96 68 58 50 58S22 96 4 92Z' },
+  { id: 'grok', name: 'Grok', full: 'Grok Build', mark: 'M50 12a38 38 0 1 1 0 76a38 38 0 1 1 0-76ZM50 27a23 23 0 1 0 0 46a23 23 0 1 0 0-46ZM80 2L94 12L20 98L6 88Z' },
+  { id: 'opencode', name: 'OpenCode', mark: 'M16 4H84V96H16ZM32 22V78H68V22ZM40 46H60V70H40Z' },
 ]

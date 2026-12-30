@@ -49,7 +49,7 @@ test('every tool of Hwyl is on the site, with a name, a mark and a color', () =>
 test('the sentences about the site name its agents', () => {
   const names = agents.map(agent => agent.full ?? agent.name)
   const named = new Intl.ListFormat('en-GB').format([...names.slice(0, 3), ...(names.length > 3 ? ['more'] : [])])
-  assert.deepEqual(all(html, /<p class="about">(.+?)<\/p>/g), [`A local app for ${named}.`])
+  assert.deepEqual(all(html.replaceAll('&nbsp;', ' '), /<p class="about">(.+?)<\/p>/g), [`A local app for ${named}.`])
   const descriptions = all(html, /<meta (?:name="description"|property="og:description") content="(.+?)">/g)
   assert.equal(descriptions.length, 2)
   for (const description of descriptions) assert.ok(description.includes(named), `"${description}" has to name ${named}`)

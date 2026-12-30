@@ -30,7 +30,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 nav { display: flex; gap: 28px } .plays nav a { transition: opacity .25s, visibility .25s }
 h1 { font-size: calc((100cqw - 2 * var(--pad)) / var(--headline)); font-weight: 600; letter-spacing: -.035em; line-height: round(1.12em, 1px); white-space: nowrap; margin: round(clamp(8px, 4svh, 44px), 1px) -.05em round(clamp(12px, 2.6svh, 26px), 1px) }
 .gliding h1 span { display: inline-block } :is(h1 span, .install) { transform-origin: left }
-.about { grid-area: 4 / 1; text-wrap: balance; font-size: 18px; line-height: 26px; letter-spacing: -.006em; margin-bottom: 20px; margin-bottom: round(clamp(14px, 3svh, 28px), 1px) }
+.about { grid-area: 4 / 1; text-wrap: balance; font-size: min(18px, 1.76cqw); line-height: 26px; letter-spacing: -.006em; margin-bottom: 20px; margin-bottom: round(clamp(14px, 3svh, 28px), 1px) }
 
 .points { grid-area: 6 / 1; margin-bottom: 45px; padding-top: round(clamp(20px, 6.4svh, 64px), 1px); font-size: clamp(20px, min(2.55cqw, 4.2svh), 30px); line-height: round(1.2em, 1px); letter-spacing: -.024em; font-weight: 600; --row: round(clamp(4px, .9svh, 8px), 1px) }
 .points li { padding: var(--row) 0; transition: opacity .35s ease-out }
@@ -191,7 +191,7 @@ footer p:nth-child(2) { margin-right: auto } .short { display: none } footer a {
   body { --tile: 40px; font-size: 16px; line-height: 24px }
   .page { grid-template: 48px 0 auto auto auto minmax(min-content, 1fr) 0 36px / minmax(290px, 1fr) minmax(0, 396px); column-gap: 28px }
   h1 { margin-top: 4px; margin-bottom: 6px }
-  .about { font-size: min(16px, 1.9cqw); line-height: 22px; margin-bottom: 10px }
+  .about { font-size: clamp(13px, 3.9cqw - 17.5px, 16px); line-height: 22px; margin-bottom: 10px }
   .install { --gap: 18px; margin: 0 } .install code { font-size: 14.5px } .showing .install { height: 46px; padding-block: 4px; padding-right: 4px } .install::before { height: 46px; right: 14px }
   .points { margin-bottom: 34px; padding-top: 10px; font-size: 18px; --row: 2px } .showing .points li.past { opacity: .62 } .more > * { height: 34px }
   .text { padding: 8px 16px 8px } .tile { border-radius: 12px }
@@ -206,7 +206,7 @@ footer p:nth-child(2) { margin-right: auto } .short { display: none } footer a {
 @media (max-width: 639px) {
   body { --air: round(down, clamp(0px, (100svh - 564px) / 4, 12px), 6px) }
   nav a:first-child { opacity: 0; visibility: hidden }
-  h1 { margin-top: calc(2px + var(--air) / 2); margin-bottom: calc(4px + var(--air) / 3) } .about { margin-bottom: calc(6px + 5 * var(--air) / 6) }
+  h1 { margin-top: calc(1px + var(--air) / 2); margin-bottom: calc(4px + var(--air) / 3) } .about { margin-bottom: calc(6px + 5 * var(--air) / 6) }
   .install, .showing .install { width: min(100%, 380px); height: 48px; padding: 5px 5px 5px 16px; grid-template-columns: 1fr auto } .install p { display: none } .install button { grid-area: 1 / 2 }
   .install::before, .install::after { inset: 0; height: auto; border-radius: 13px }
   .points { padding-top: calc(12px + var(--air)); --row: calc(2px + var(--air) / 6) }
