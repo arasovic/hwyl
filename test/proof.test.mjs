@@ -233,3 +233,13 @@ test('whoever only asks for the proof does not keep Hwyl open', async t => {
   for (const end = Date.now() + 3000; !isClosed && Date.now() < end; await sleep(5)) await fetch(place + 'api/proof?of=x').catch(() => {})
   assert.equal(isClosed, true)
 })
+
+test('Hwyl goes on when an app hangs up on it at once', async t => {
+  const { place: app, server } = await programAt(t)
+  server.on('connection', socket => socket.resetAndDestroy())
+  const state = join(root, 'state')
+  mkdirSync(join(state, 'opencode'), { recursive: true })
+  writeFileSync(join(state, 'opencode', 'service.json'), JSON.stringify({ url: app.origin, password: 'x', pid: process.pid }))
+  const { page, place } = await serve(t, { XDG_STATE_HOME: state, OPENCODE_CLI_PATH: process.execPath })
+  for (let times = 0; times < 30; times++) assert.deepEqual(await reach(place, page.key, 'GET', 'folders'), [])
+})
