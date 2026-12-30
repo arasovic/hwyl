@@ -63,7 +63,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
   if (method === 'initialize') say({ method: 'noise', params: {} })
   if (value.thread) {
     threadId = value.thread.id
-    opened = { how: method, instructions: params.developerInstructions, model: params.model, effort: params.config.model_reasoning_effort, me: process.env.HWYL_ME, pid: process.pid }
+    opened = { how: method, instructions: params.developerInstructions, model: params.model, effort: params.config.model_reasoning_effort, me: process.env.HWYL_ME, git: process.env.GIT_CONFIG_PARAMETERS, pid: process.pid }
   }
   if (method === 'turn/interrupt') end('interrupted')
   if (method !== 'turn/start') return
@@ -689,7 +689,7 @@ test('a side chat asks a copy, and the chat goes on without it', async t => {
   assert.deepEqual((await state('')).asides, [{ chat, at: messages[1].at }])
   assert.deepEqual([who, messages.map(({ from, to, text, status }) => [from, to[0], text, status])], [member, [['user', member, 'why?', undefined], [member, 'user', 'heard: why?', 'answer']]])
   const copy = taken().at(-1)
-  assert.deepEqual([copy.how, copy.model, copy.effort, copy.instructions, copy.me], ['thread/fork', 'big', 'low', real.instructions, undefined])
+  assert.deepEqual([copy.how, copy.model, copy.effort, copy.instructions, copy.me, copy.git], ['thread/fork', 'big', 'low', real.instructions, undefined, "'safe.bareRepository=explicit' 'core.fsmonitor=false' 'core.hooksPath=/dev/null'"])
   assert.match(copy.prompt, /This is a side chat[^]*You are a copy of @codex\.[^]*Said in the chat, new to you:\nuser to @codex: hang$/)
   // The chat saw nothing of it, and its agent still works.
   const during = await state(chat)

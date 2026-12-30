@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 
 import { hookCommand, lastingNode, lostIn, nodeOf } from '../../lib/gate.mjs'
-import { isInside } from '../../lib/inside.mjs'
+import { holds } from '../../lib/inside.mjs'
 import { home } from '../../lib/room.mjs'
 import { call } from './daemon.mjs'
 
@@ -124,7 +124,7 @@ function isGated() {
 // because the agent could then change them.
 function isLeftOut(folders) {
   const isLink = realpathSync(hooksFile()) !== join(realpathSync(homedir()), '.cursor', 'hooks.json')
-  return folders.some((folder, i) => (i > 0 || isLink) && [homedir(), hooksFile()].some(path => isInside(path, folder)))
+  return folders.some((folder, i) => (i > 0 || isLink) && [homedir(), hooksFile()].some(path => holds(folder, path)))
 }
 
 // The host can outlive the app, and then nobody sees what a chat does or asks.

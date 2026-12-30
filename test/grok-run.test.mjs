@@ -163,13 +163,21 @@ test('no message goes into a chat for which the app leaves out the hooks, becaus
     await push('one', 'hello')
   }
   for (const folder of [HOME, dirname(HOME), join(HOME, '.cursor')]) await assert.rejects(inFolders('/work/shop', folder), leftOut, folder)
+  // Also when an edit there would need an OK: in a repository, or next to settings that nobody can find.
+  const parts = ['HEAD', 'objects', 'refs'].map(name => join(HOME, name))
+  parts.forEach(part => mkdirSync(part))
+  await assert.rejects(inFolders('/work/shop', HOME), leftOut)
+  parts.forEach(part => rmSync(part, { recursive: true }))
+  symlinkSync('x'.repeat(300), join(HOME, '.git'))
+  await assert.rejects(inFolders('/work/shop', HOME), leftOut)
+  unlinkSync(join(HOME, '.git'))
   await inFolders('/work/shop', join(HOME, 'shop'))
   await inFolders(HOME, '/work/shop')
   // Behind a link the first folder counts too.
   const elsewhere = join(root, 'elsewhere')
   renameSync(join(HOME, '.cursor'), elsewhere)
   symlinkSync(elsewhere, join(HOME, '.cursor'))
-  await assert.rejects(inFolders(HOME), leftOut)
+  for (const folder of [HOME, elsewhere]) await assert.rejects(inFolders(folder), leftOut, folder)
   await inFolders('/work/shop')
   unlinkSync(join(HOME, '.cursor'))
   renameSync(elsewhere, join(HOME, '.cursor'))
