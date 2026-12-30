@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { Box, Text } from '@earendil-works/pi-tui'
 
+import { isUnseen, UNSEEN } from '../../lib/gate.mjs'
 import { isRisky } from '../../lib/risky.mjs'
 import { home, readJson, writeJson } from '../../lib/room.mjs'
 import { card, DENY, isQuestion, outcome } from './logic.ts'
@@ -168,8 +169,14 @@ export default function (pi: ExtensionAPI) {
     if (current) finish(outcome(current.last, event.aborted))
   })
 
-  pi.on('tool_call', event => {
-    if (isGuarded && event.toolName === 'bash' && isRisky(String(event.input.command))) return { block: true, reason: DENY }
+  pi.on('tool_call', async (event, ctx) => {
+    if (event.toolName !== 'bash') return
+    const command = String(event.input.command)
+    if (isGuarded && isRisky(command)) return { block: true, reason: DENY }
+    // Pi itself asks about no command. Only a session in a window has somebody to ask, and one that Hwyl started has none.
+    if (ctx.mode !== 'tui' || !(await isUnseen(home, command))) return
+    const isSent = await ctx.ui.confirm('Send this message to another agent?', `${UNSEEN}.\n\n${command.split('\n', 1)[0]}`, { signal: ctx.signal })
+    if (!isSent) return { block: true, reason: 'The user said no. Do not look for another way.' }
   })
 
   pi.on('session_shutdown', leave)

@@ -49,9 +49,17 @@ let joined
 
 async function loadHosted() {
   config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT)
-  const { default: plugin } = await import(pathToFileURL(path.join(config.plugins.at(-1), 'index.js')).href)
-  const hook = async (name, run) => (hooks[name] = run)
-  await plugin.setup({ location: { directory: process.cwd() }, tool: { hook }, permission: { hook }, session: { hook } })
+  const hook = async (name, run) => {
+    const before = hooks[name]
+    hooks[name] = async event => (await before?.(event), run(event))
+  }
+  const get = async id => load(id.sessionID)
+  const event = { subscribe: () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) }) }
+  // It is one of the user's plugins, which come first.
+  for (const file of [process.env.FAKE_JOINED, path.join(config.plugins.at(-1), 'index.js')]) {
+    const { default: plugin } = await import(pathToFileURL(file).href)
+    await plugin.setup({ location: { directory: process.cwd() }, tool: { hook }, permission: { hook }, session: { hook, get }, event })
+  }
 }
 
 // The plugin that "hwyl setup" linked runs in the environment of the service.
@@ -89,10 +97,10 @@ async function call(id, tool, input, { isWatched, others = [], callId = newId('c
   const before = event => hooks['execute.before']({ sessionID: id, messageID: message, ...event }).catch(error => (refused = error.message))
   await before({ tool, input, id: callId, codemode: false })
   if (!refused) for (const { tool, input } of others) await before({ tool, input, id: newId('call'), codemode: true })
-  // As with a setting of the user that asks before everything.
-  if (!refused && process.env.FAKE_ASKS) {
+  if (!refused) {
     const action = ['write', 'edit', 'patch'].includes(tool) ? 'edit' : tool
-    const event = { action, resources: [input.command ?? input.path ?? '*'], effect: 'ask', sessionID: id, source }
+    // As with a setting of the user that asks before everything.
+    const event = { action, resources: [input?.command ?? input?.path ?? '*'], effect: process.env.FAKE_ASKS ? 'ask' : 'allow', sessionID: id, source }
     await hooks.evaluate(event)
     if (event.effect !== 'allow') refused = event.message ?? 'OpenCode would ask'
   }
@@ -503,6 +511,8 @@ test('a safe command, a read and an edit inside the project ask nothing', async 
     const runner = await open({ env })
     assert.equal(await shell(runner, 'pnpm test'), 'ran')
     assert.equal(await shell(runner, "hwyl reply 1-ab <<'EOF'\nI ran no git push\nEOF"), 'ran')
+    // No browser shows the page, so in a session of the user this one would wait for them.
+    assert.equal(await shell(runner, "hwyl tell --to claude <<'EOF'\nPlease change it\nEOF"), 'ran')
     assert.equal(await use(runner, 'write', { path: join(project, 'new', 'file.txt') }), 'ran')
     assert.equal(await use(runner, 'patch', patchOf('note.txt')), 'ran')
     for (const tool of ['read', 'grep', 'execute', 'subagent']) assert.equal(await use(runner, tool, {}), 'ran')
@@ -610,7 +620,7 @@ test('nothing runs when Hwyl cannot ask or cannot read a call, and only its own 
   const runner = await open({ ask: () => Promise.reject(new Error('gone')) })
   assert.equal(await shell(runner, 'git push'), REFUSED)
   assert.equal(await use(runner, 'write', { path: { toString: null } }), 'Hwyl could not check this call, so it does not run.')
-  assert.equal((await check(runner, { action: 'shell' })).effect, 'deny')
+  assert.equal((await check(runner, { action: 'edit' })).effect, 'deny')
   const { text: gate } = await runner.send('gate')
   const answer = await fetch(gate, { method: 'POST', headers: { authorization: 'guessed' }, body: JSON.stringify({ kind: 'call', tool: 'read', input: {} }) })
   assert.deepEqual([answer.status, await answer.text()], [403, ''])
@@ -917,8 +927,8 @@ async function loadJoined(t, plugin = joined) {
       return id
     },
     // What the settings of the user ask about, as OpenCode checks it.
-    async evaluate(id, effect = 'ask', sessionID = 'ses_j', messageID = 'msg of ' + id) {
-      const event = { action: 'shell', resources: ['ls -la'], effect, sessionID, source: { type: 'tool', messageID, id } }
+    async evaluate(id, effect = 'ask', sessionID = 'ses_j', messageID = 'msg of ' + id, action = 'shell', resources = ['ls -la']) {
+      const event = { action, resources, effect, sessionID, source: { type: 'tool', messageID, id } }
       await hooks.evaluate(event)
       return event
     },
@@ -942,7 +952,7 @@ test('a session that the user opened waits for the page before what is risky, an
   const me = { OPENCODE_SESSION_ID: 'ses_j', CURSOR_CONVERSATION_ID: 'left-over', PI_SESSION_ID: 'left-over', CODEX_THREAD_ID: 'left-over' }
 
   // Before it joins, and for every other session, OpenCode does what it did before.
-  for (const id of ['ses_j', 'ses_other']) assert.equal((await plugin.evaluate(await plugin.before('shell', pushShell, id), 'ask', id)).effect, 'ask')
+  for (const id of ['ses_j', 'ses_other']) for (const effect of ['ask', 'allow']) assert.equal((await plugin.evaluate(await plugin.before('shell', pushShell, id), effect, id)).effect, effect)
 
   const entered = await start(process.execPath, [CLI, 'join'], '', me).closed
   assert.equal(entered.code, 0, entered.stderr)
@@ -969,7 +979,7 @@ test('a session that the user opened waits for the page before what is risky, an
     }
   }
 
-  assert.equal((await plugin.evaluate(await plugin.before('shell', { command: "hwyl tell --to claude <<'EOF'\ngit push?\nEOF" }))).effect, 'allow')
+  assert.equal((await plugin.evaluate(await plugin.before('shell', { command: "hwyl reply 1-ab <<'EOF'\ngit push?\nEOF" }))).effect, 'allow')
   // Nothing from Hwyl waits for an answer, so the settings of the user ask in OpenCode as before.
   for (const [tool, input] of [['shell', { command: 'ls' }], ['read', {}], ['write', { path: 'note.txt' }]]) assert.equal((await plugin.evaluate(await plugin.before(tool, input))).effect, 'ask')
   assert.deepEqual(await page.asks(), [])
@@ -1027,6 +1037,8 @@ test('a session that the user opened waits for the page before what is risky, an
   // Hwyl is closed: OpenCode asks about a command, and a tool of a server does not run while Hwyl waits for an answer.
   const forced = await plugin.evaluate(await plugin.before('shell', pushShell), 'allow')
   assert.deepEqual([forced.effect, forced.message], ['ask', 'This session is in Hwyl, so this waits for your OK'])
+  // OpenCode checks the folder of a command before the command. One question is enough.
+  assert.equal((await plugin.evaluate(await plugin.before('shell', { command: 'cd /tmp && git push' }, 'ses_j', 'call_away'), 'allow', 'ses_j', undefined, 'external_directory', ['/tmp/*'])).effect, 'allow')
   assert.equal((await plugin.evaluate(await plugin.before('shell', pushShell), 'deny')).effect, 'deny')
   // A command inside a script has an id of its own before it runs, and is checked under the id of the script.
   await plugin.before('execute', {}, 'ses_j', 'call_script', 'msg_script')
@@ -1040,6 +1052,46 @@ test('a session that the user opened waits for the page before what is risky, an
   const answered = await start(process.execPath, [CLI, 'reply', last.id], 'Now too.', me).closed
   assert.equal(answered.code, 0, answered.stderr)
   assert.equal((await plugin.evaluate(await plugin.before('notes_write', {}), 'allow')).effect, 'allow')
+})
+
+test('while no browser shows the page, OpenCode asks before a message to another agent, also in a session that is not in Hwyl', async t => {
+  rmSync(home, { recursive: true, force: true })
+  await service(t)
+  session('ses_j')
+  const plugin = await loadJoined(t)
+  assert.equal((await start(process.execPath, [CLI, 'join'], '', { OPENCODE_SESSION_ID: 'ses_j' }).closed).code, 0)
+  const tell = "hwyl tell --to claude <<'EOF'\nPlease change it\nEOF"
+  const reply = "hwyl reply 1-ab <<'EOF'\nHwyl can tell you\nEOF"
+  // OpenCode names the commands of a call one by one.
+  const judged = async (commands, sessionID, effect, message = 'msg_one') => plugin.evaluate(await plugin.before('shell', { command: commands.join('\n') }, sessionID, undefined, message), effect, sessionID, message, 'shell', commands)
+  const sessions = ['ses_j', 'ses_helper', 'ses_other']
+  const check = async () => {
+    for (const id of sessions) {
+      // What a script calls is checked under the id of the script.
+      for (const { effect, message } of [await judged([tell], id, 'allow'), await judged(['ls', tell], id, 'allow'), await plugin.evaluate('call_script', 'allow', id, 'msg_script', 'shell', [tell])]) {
+        assert.equal(effect, 'ask', id)
+        assert.match(message, /^No browser shows Hwyl's page/)
+      }
+      assert.equal((await judged([tell], id, 'deny')).effect, 'deny')
+      // Nothing else waits, also when it is in the same message of the model.
+      for (const command of ['git status', reply]) assert.equal((await judged([command], id, 'allow')).effect, 'allow')
+      assert.equal((await plugin.evaluate('call_fetch', 'allow', id, 'msg_one', 'webfetch', ['https://example.invalid/hwyl/tell'])).effect, 'allow')
+    }
+  }
+  await check()
+  // This asks for news as the page does. Then only the settings of the user count, and in Hwyl not even those ask.
+  const page = await serve(t)
+  for (const [id, effect] of [['ses_j', 'allow'], ['ses_helper', 'allow'], ['ses_other', 'ask']]) assert.equal((await judged([tell], id, 'ask')).effect, effect, id)
+  for (const id of sessions) assert.equal((await judged(['ls', tell], id, 'allow')).effect, 'allow', id)
+  // The page was open until now.
+  await sleep(5000)
+  await check()
+  // A risky command waits on the page all the same, because "opencode --auto" says yes to a question of OpenCode.
+  const both = plugin.before('shell', { command: tell + '\ngit push' })
+  // To look for it is to open the page, so not before the plugin has decided.
+  await sleep(500)
+  await page.api('POST', 'asks', { id: (await page.asked()).id, choice: 'yes' })
+  assert.equal((await plugin.evaluate(await both, 'ask', 'ses_j', undefined, 'shell', [tell, 'git push'])).effect, 'allow')
 })
 
 test('the plugin lets a call run only on a word of lib/gate.mjs that it knows', async t => {

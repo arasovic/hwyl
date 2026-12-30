@@ -3,12 +3,13 @@
 // Hwyl's page. While a message from Hwyl is being answered, what OpenCode itself would ask about waits there too. When
 // Hwyl is closed, OpenCode asks about a command, and another call goes on as OpenCode has it, or does not run while a message
 // from Hwyl is being answered. When Hwyl goes away while its question waits, nothing runs, because "opencode --auto" says yes
-// to a question of OpenCode. A session that is not in Hwyl goes on as before.
+// to a question of OpenCode. While no browser shows the page, OpenCode asks before a message to another agent, in every
+// session. All else in a session that is not in Hwyl goes on as before.
 import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { isAnswering, isHwylMessage, verdictOn, WAIT_SECONDS } from '../../../lib/gate.mjs'
+import { isAnswering, isHwylMessage, isUnseen, UNSEEN, verdictOn, WAIT_SECONDS } from '../../../lib/gate.mjs'
 import { askedQuestion, joinedQuestion } from '../calls.mjs'
 
 // A helper of a helper of a helper.
@@ -55,6 +56,13 @@ export default {
       return verdictOn(home, member, question, WAIT_SECONDS, call.stop.signal).finally(() => waiting.delete(call))
     }
 
+    // Why OpenCode has to ask about this command. It names each command of a call, also of one that a script makes.
+    async function reasonToAsk({ action, resources, source }) {
+      if (action !== 'shell') return
+      if (forced.has(source?.messageID)) return 'This session is in Hwyl, so this waits for your OK'
+      for (const command of resources) if (await isUnseen(home, command)) return UNSEEN
+    }
+
     await ctx.tool.hook('execute.before', async event => {
       const member = await memberOf(event.sessionID)
       if (!member) return
@@ -76,9 +84,10 @@ export default {
       // The user said yes on the page, so OpenCode does not ask the same again, except about what a script calls: that is checked
       // under the id of the script. What their settings deny stays denied.
       if (allowed.has(call) && event.effect === 'ask') event.effect = 'allow'
-      if (forced.has(source?.messageID) && event.effect !== 'deny') {
+      const reason = event.effect !== 'deny' && (await reasonToAsk(event))
+      if (reason) {
         event.effect = 'ask'
-        event.message = 'This session is in Hwyl, so this waits for your OK'
+        event.message = reason
         return
       }
       if (event.effect !== 'ask') return

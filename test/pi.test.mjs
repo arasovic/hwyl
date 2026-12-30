@@ -1,8 +1,22 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { registerHooks } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
 
-import { card, isQuestion, outcome } from '../connectors/pi/logic.ts'
+import { proofOf } from '../lib/gate.mjs'
 import { isRisky } from '../lib/risky.mjs'
+
+const home = mkdtempSync(join(tmpdir(), 'hwyl-pi-'))
+after(() => rmSync(home, { recursive: true, force: true }))
+process.env.HWYL_HOME = home
+const { card, DENY, isQuestion, outcome } = await import('../connectors/pi/logic.ts')
+// Only Pi has what draws a message.
+const url = 'data:text/javascript,export class Box {} export class Text {}'
+registerHooks({ resolve: (name, context, next) => (name === '@earendil-works/pi-tui' ? { url, shortCircuit: true } : next(name, context)) })
+const { default: extension } = await import('../connectors/pi/index.ts')
 
 test('a card shows the sender and only their words', () => {
   const prompt = '[Hwyl 000000000000001-abc] @codex-2 wrote to you:\n\nfirst\n\nsecond\n\n--- Hwyl ---\nfor the agent'
@@ -24,4 +38,86 @@ test('risky commands and questions are recognised', () => {
   for (const command of ['git status', 'git commit -m "x"', 'npm test']) assert.ok(!isRisky(command), command)
   assert.ok(isQuestion('ok\nQUESTION FOR USER: push? [yes | no]'))
   assert.ok(!isQuestion('no question'))
+})
+
+// The extension as Pi loads it, with a user who says `yes` or no to its questions.
+function load(mode = 'tui') {
+  const on = {}
+  const commands = {}
+  const user = { yes: false, asked: [] }
+  extension({
+    on: (name, run) => (on[name] = run),
+    registerCommand: (name, { handler }) => (commands[name] = handler),
+    registerMessageRenderer() {},
+    getSessionName() {},
+    sendMessage() {},
+  })
+  const ui = { notify() {}, setStatus() {}, confirm: async (...question) => (user.asked.push(question), user.yes) }
+  const ctx = { mode, ui, cwd: home, signal: AbortSignal.timeout(60_000), isIdle: () => true, hasPendingMessages: () => false, sessionManager: { getSessionId: () => 's1' } }
+  return { user, ctx, on, hwyl: verb => commands.hwyl(verb, ctx), run: (command, toolName = 'bash') => on.tool_call({ toolName, input: { command } }, ctx) }
+}
+
+const TELL = "hwyl tell --to claude <<'EOF'\nPlease change it\nEOF"
+
+test('while Pi works for another agent, a command that needs the OK of the user does not run', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const pi = load()
+  await pi.hwyl('')
+  const inbox = join(home, 'inbox', 'pi-s1')
+  mkdirSync(inbox, { recursive: true })
+  for (const [isUser, answer] of [[true, undefined], [false, { block: true, reason: DENY }]]) {
+    writeFileSync(join(inbox, '1.json'), JSON.stringify({ id: '1', isUser, prompt: 'Push it', reply: {} }))
+    t.mock.timers.tick(1000)
+    for (const command of ['git push', 'git push && ' + TELL]) {
+      pi.user.yes = true
+      assert.deepEqual(await pi.run(command), answer)
+    }
+    assert.equal(await pi.run('ls'), undefined)
+    pi.on.agent_settled({})
+  }
+  // Only the message for the user's own work was asked about.
+  assert.equal(pi.user.asked.length, 1)
+  await pi.hwyl('off')
+})
+
+test('while no browser shows the page, Pi asks before a message to another agent, also in a session that is not in Hwyl', async t => {
+  const pi = load()
+  // Its timer would keep a failed test from ending.
+  t.after(() => pi.hwyl('off'))
+  for (const verb of ['off', '']) {
+    await pi.hwyl(verb)
+    for (const command of [TELL, 'cd /tmp && ' + TELL]) {
+      pi.user.asked.length = 0
+      pi.user.yes = false
+      assert.equal((await pi.run(command)).block, true)
+      pi.user.yes = true
+      assert.equal(await pi.run(command), undefined)
+      const [[title, text, options], again] = pi.user.asked
+      assert.equal(title, 'Send this message to another agent?')
+      assert.match(text, /^No browser shows Hwyl's page/)
+      assert.ok(text.endsWith(command.split('\n')[0]))
+      // When the turn is stopped, the question goes too.
+      assert.equal(options.signal, pi.ctx.signal)
+      assert.equal(pi.user.asked.length, 2)
+      assert.ok(again)
+    }
+  }
+  pi.user.asked.length = 0
+  for (const command of ['ls', TELL.replace('tell --to claude', 'reply 1-ab')]) assert.equal(await pi.run(command), undefined)
+  assert.equal(await pi.run(TELL, 'another_tool'), undefined)
+  // A Pi that Hwyl started, and one that answers once, have no window to ask in.
+  for (const mode of ['rpc', 'print', 'json']) assert.equal(await load(mode).run(TELL), undefined)
+
+  // Stands in for a Hwyl whose page is open.
+  const page = { key: 'k', canProve: true }
+  const server = createServer(({ url }, response) => {
+    const { pathname, searchParams } = new URL(url, 'http://hwyl')
+    response.writeHead(['/api/proof', '/api/seen'].includes(pathname) ? 200 : 404).end(pathname === '/api/proof' ? proofOf(page, searchParams.get('of')) : '{}')
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  page.port = server.address().port
+  writeFileSync(join(home, 'page.json'), JSON.stringify(page))
+  assert.equal(await pi.run(TELL), undefined)
+  assert.deepEqual(pi.user.asked, [])
 })

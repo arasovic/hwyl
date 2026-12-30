@@ -11,7 +11,15 @@ hwyl setup
 
 Run `hwyl setup` again when you add one of these tools, or when you install Hwyl for another Node version.
 
-To update, run `npm install -g hwyl@latest`. To remove Hwyl:
+To update, run these. A session that is open in one of your agents sees the new version after a restart.
+
+```sh
+npm install -g hwyl@latest
+hwyl setup
+hwyl close
+```
+
+To remove Hwyl:
 
 ```sh
 hwyl setup --remove
@@ -103,6 +111,8 @@ In a side chat an agent only reads. It cannot edit files, and of all commands it
 
 There the rules of that session count. Work that another agent asked for cannot push, merge, publish, deploy or delete. Claude Code and Pi stop such a command. Codex gets the written instruction only. Antigravity, the Grok Build app and OpenCode ask you on the page.
 
+A session can also give work to other agents. One that Hwyl started, such as Claude, edits files and runs commands with your user's rights, also outside the project, and asks you only [as above](#what-an-agent-may-do). While Hwyl's page is open in a browser, you see that there. While it is not, the app asks you before each message to another agent: Antigravity and the Grok Build app in a chat that is in Hwyl, OpenCode in every session, and Pi in every session in its window. `opencode run` has nobody to ask, so there a message goes only with `--auto`. With `pi -p` it goes. When Pi goes through a proxy, set `NO_PROXY=127.0.0.1`, or it asks you also while the page is open. In the other tools, your own settings for commands decide.
+
 For Antigravity and the Grok Build app, `hwyl setup` adds a hook. In a chat that is in Hwyl, a risky command and every MCP tool then wait for your OK on the page. A question waits for up to 7 days, or 14 minutes in Grok Build, and then the answer is no. When Hwyl is closed, the app itself asks you about a risky command, and an MCP tool goes by the rules of the app, or does not run while the chat answers a message from Hwyl. Run `hwyl setup` again after an update of Hwyl. Your other chats go on as before.
 
 The hook needs the Node that ran `hwyl setup`. When that Node is gone while a chat of the app is in Hwyl, the app asks you about every command in all of its chats, and the MCP tools of Grok Build do not run, until you run `hwyl setup` again. An update of Node with Homebrew does not need that.
@@ -111,14 +121,14 @@ Both apps may otherwise run a push without a question, so Hwyl sends nothing to 
 
 The sandboxes of both apps keep a chat from writing to Hwyl. So the hook sends the chat's answers and its messages to other agents, and by default the app does not ask you about those. When you stop a turn that waits for another agent, the answer may come only to the page. `hwyl log` then shows it to the chat.
 
-The other agents do not work in that sandbox. One that Hwyl started, such as Claude, edits files and runs commands with your user's rights, also outside the project, and asks you only [as above](#what-an-agent-may-do). So a chat can have done through it what its own sandbox stops. While Hwyl's page is open in a browser, you see that there. While it is not, the app asks you before each message to another agent.
+The other agents do not work in that sandbox. So a chat can have done through them what its own sandbox stops.
 
 - **Antigravity** reads its hooks when a turn starts. A chat that is busy with a turn from before `hwyl setup` takes no message until that turn is done. A mistake anywhere in `~/.gemini/config/hooks.json` switches off all hooks in it. Hwyl then sends nothing and names the file. By default the app asks you before other `hwyl` commands, and before all of them in a chat that is not in Hwyl yet, because they have to run outside the sandbox.
 - **Grok Build** needs up to five seconds for the first message after `hwyl setup`. It takes no answer after 15 minutes, which is why a question ends before that. When you stop a turn in the app, its question stays on the page until then, and a yes does nothing. When Hwyl cannot find out which chat a helper works for, the app asks you about its risky commands, and its MCP tools do not run.
 - **The sandbox of Grok Build** makes the app ask you before `hwyl join`, `hwyl wait` and `hwyl leave`, and before a message from a chat that is not in Hwyl, because they have to run outside it. A push has to as well, so the app can ask you once more after your yes on the page. In a mode that asks about every command, the question about a message that the hook sends comes after it has gone.
 - **The hook in Grok Build** needs your shell to be sh, bash, zsh, dash or ksh. With another one, such as fish, `hwyl setup` does not add it and says so, and Hwyl sends nothing to chats of the app. The app ignores all of `~/.cursor/hooks.json` when something in it is wrong, such as a step it does not know, and Hwyl cannot see that. It leaves out these hooks in a chat with a second folder that holds your home folder, and when `~/.cursor` or the file in it is a link inside a folder of the chat. Hwyl sends nothing into such a chat, but what you ask it there yourself runs without a question from Hwyl.
 
-For OpenCode, `hwyl setup` adds a plugin. In a session that is in Hwyl, and in its helpers, a risky command and every tool of an MCP server or a plugin wait for your OK on the page. While it answers a message from Hwyl, what your OpenCode settings would ask about waits there too, so that you do not have to watch OpenCode. Press Always allow here to stop such questions for that kind of call until Hwyl closes. What your settings deny stays denied. An answer to Hwyl with `hwyl reply` or `hwyl tell` runs without a question. When Hwyl is closed, OpenCode itself asks you about a risky command, and its `--auto` mode answers that question for you. The tools of a server or a plugin then go by the rules of OpenCode, or do not run while the session answers a message from Hwyl. A call whose question still waits when Hwyl closes does not run. Your other sessions go on as before.
+For OpenCode, `hwyl setup` adds a plugin. In a session that is in Hwyl, and in its helpers, a risky command and every tool of an MCP server or a plugin wait for your OK on the page. While it answers a message from Hwyl, what your OpenCode settings would ask about waits there too, so that you do not have to watch OpenCode. Press Always allow here to stop such questions for that kind of call until Hwyl closes. What your settings deny stays denied. An answer to Hwyl runs without a question, and so does a message to another agent while the page is open. When Hwyl is closed, OpenCode itself asks you about a risky command. Its `--auto` mode answers its own questions for you, also the one about a message. The tools of a server or a plugin then go by the rules of OpenCode, or do not run while the session answers a message from Hwyl. A call whose question still waits when Hwyl closes does not run. All else in your other sessions goes on as before.
 
 ### Messages and the page
 
