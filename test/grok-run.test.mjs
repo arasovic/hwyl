@@ -115,7 +115,7 @@ test('a message goes in only when Grok would ask the user, and the chat keeps it
   gate.remove()
 })
 
-test('no message goes in unless both hooks are what Hwyl writes, with a node that runs', async () => {
+test('no message goes in unless all hooks are what Hwyl writes, with a node that runs', async () => {
   openApp()
   gate.add()
   const { hooks: ours } = read(hooks)
@@ -123,16 +123,18 @@ test('no message goes in unless both hooks are what Hwyl writes, with a node tha
   const node = nodeOf(beforeShellExecution[0].command)
   const plain = join(root, 'plain')
   write(plain, '')
-  const both = change => Object.fromEntries(Object.entries(ours).map(([step, [entry]]) => [step, [{ ...entry, ...change(entry) }]]))
-  const saying = (text, other) => both(({ command }) => ({ command: command.replaceAll(text, other) }))
+  const without = step => Object.fromEntries(Object.entries(ours).filter(([name]) => name !== step))
+  const all = change => Object.fromEntries(Object.entries(ours).map(([step, [entry]]) => [step, [{ ...entry, ...change(entry) }]]))
+  const saying = (text, other) => all(({ command }) => ({ command: command.replaceAll(text, other) }))
   const before = sent.length
   for (const [what, entries] of Object.entries({
-    'none for a command': { beforeMCPExecution },
-    'none for an MCP call': { beforeShellExecution },
-    'each at the step of the other': { beforeShellExecution: beforeMCPExecution, beforeMCPExecution: beforeShellExecution },
-    'a call runs when the hook fails': both(() => ({ failClosed: false })),
-    'the app gives up before the hook does': both(() => ({ timeout: 60 })),
-    'only for some commands': both(() => ({ matcher: 'npm' })),
+    'none for a command': without('beforeShellExecution'),
+    'none for an MCP call': without('beforeMCPExecution'),
+    'none for a message to Hwyl': without('preToolUse'),
+    'each at the step of the other': { ...ours, beforeShellExecution: beforeMCPExecution, beforeMCPExecution: beforeShellExecution },
+    'a call runs when the hook fails': all(() => ({ failClosed: false })),
+    'the app gives up before the hook does': all(() => ({ timeout: 60 })),
+    'only for some commands': all(() => ({ matcher: 'npm' })),
     'another copy of Hwyl': saying(GATE, '/old/hwyl/connectors/grok/joined.mjs'),
     'another folder of Hwyl': saying(process.env.HWYL_HOME, '/old/home'),
     'a node that is gone': saying(node, join(root, 'gone')),
@@ -145,7 +147,7 @@ test('no message goes in unless both hooks are what Hwyl writes, with a node tha
   }
   assert.equal(sent.length, before)
   const own = { command: 'mine' }
-  write(hooks, JSON.stringify({ version: 1, hooks: { beforeShellExecution: [own, ...beforeShellExecution], beforeMCPExecution: [own, ...beforeMCPExecution] } }))
+  write(hooks, JSON.stringify({ version: 1, hooks: { ...ours, beforeShellExecution: [own, ...beforeShellExecution], beforeMCPExecution: [own, ...beforeMCPExecution] } }))
   changedBefore(60)
   await push('one', 'hello')
   assert.equal(sent.length, before + 1)
@@ -206,7 +208,9 @@ test('the gate is added to and removed from the hooks of the user, which stay', 
   assert.equal(added.beforeShellExecution.length, 2)
   assert.deepEqual(added.beforeShellExecution[0], own)
   assert.equal(added.beforeMCPExecution.length, 1)
-  for (const { command } of [added.beforeShellExecution[1], added.beforeMCPExecution[0]]) assert.ok(command.includes(`'${GATE}' '${process.env.HWYL_HOME}' `))
+  // Not before every other tool too.
+  assert.deepEqual(added.preToolUse.map(({ matcher }) => matcher), ['Shell'])
+  for (const { command } of [added.beforeShellExecution[1], added.beforeMCPExecution[0], added.preToolUse[0]]) assert.ok(command.includes(`'${GATE}' '${process.env.HWYL_HOME}' `))
   assert.deepEqual(added.stop, [own])
   // The app would take what follows for a comment, or what is in between.
   assert.doesNotMatch(readFileSync(hooks, 'utf8'), /\/\/|\*\//)

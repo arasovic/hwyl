@@ -1,16 +1,16 @@
 // Hwyl's hook before a shell command or an MCP call of a Grok chat that the user opened. In a chat that is in Hwyl, what is
 // risky and every MCP call wait for the user's OK on Hwyl's page, also what the app otherwise runs by itself. When Hwyl
 // cannot ask, "ask" makes Grok ask about a command in the app. It cannot ask about an MCP call from a hook, so that does not
-// run, or goes on as the app has it when Hwyl is closed and no message from it is being answered. A chat that is not in Hwyl,
-// and all else in one that is, goes on as the app has it. "hwyl setup" adds this to the user's hooks, see hookCommand(). It is
-// started as:
+// run, or goes on as the app has it when Hwyl is closed and no message from it is being answered. This hook sends a message to
+// Hwyl itself, because the app's sandbox cannot. A chat that is not in Hwyl, and all else in one that is, goes on as the app
+// has it. "hwyl setup" adds this to the user's hooks, see hookCommand(). It is started as:
 //   node joined.mjs <Hwyl's folder> <seconds to wait>
 // Grok lets a command run when a hook fails, unless its entry says otherwise, so each failure here ends in "ask", or in a no
-// to an MCP call.
+// to an MCP call. When only the sending fails, the command goes on and is judged at the step after it.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { isHwylMessage, verdictOn } from '../../lib/gate.mjs'
+import { isHwylMessage, send, verdictOn } from '../../lib/gate.mjs'
 import { isRisky } from '../../lib/risky.mjs'
 import { call } from './daemon.mjs'
 
@@ -76,13 +76,20 @@ function mcpQuestion({ mcp_server_name: server, url, command, tool_name: name, t
   return { tool, title: `Grok wants to use ${tool}`, detail: String(input ?? '').slice(0, DETAIL_CHARS) }
 }
 
-let isMcp = false
+let step
 async function answer() {
   const input = JSON.parse(readFileSync(0, 'utf8'))
-  const { hook_event_name: step, command = '' } = input
-  // What an MCP tool does is not known. Its "command" is the server's, not one to judge.
-  isMcp = step === 'beforeMCPExecution'
+  step = input.hook_event_name
   const joined = joinedChats()
+  if (step === 'preToolUse') {
+    // Only here a hook can change a command. What it leaves is judged at the next step as any other.
+    const command = input.tool_input?.command
+    const member = typeof command === 'string' && isHwylMessage(command) && (await memberOf(input, joined))
+    return member ? { updated_input: { command: send(home, member, command, Number(seconds)) } } : {}
+  }
+  const { command = '' } = input
+  // What an MCP tool does is not known. Its "command" is the server's, not one to judge.
+  const isMcp = step === 'beforeMCPExecution'
   if (!joined.length || (!isMcp && (!isRisky(command) || isHwylMessage(command)))) return {}
   const member = await memberOf(input, joined)
   if (member === undefined) return {}
@@ -94,5 +101,5 @@ async function answer() {
   return answers[await verdictOn(home, member, question, Number(seconds))] ?? off
 }
 
-const failed = () => (isMcp ? off : { ...ask, user_message: 'Hwyl could not check this, so it waits for your OK' })
+const failed = () => ({ preToolUse: {}, beforeMCPExecution: off })[step] ?? { ...ask, user_message: 'Hwyl could not check this, so it waits for your OK' }
 process.stdout.write(JSON.stringify(await answer().catch(failed)))

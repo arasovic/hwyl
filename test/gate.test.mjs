@@ -47,8 +47,8 @@ after(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-function start(args, input = '', more = {}) {
-  const child = spawn(process.execPath, args, { cwd: project, env: { ...env, ...more } })
+function start(args, input = '', more = {}, cwd = project) {
+  const child = spawn(process.execPath, args, { cwd, env: { ...env, ...more } })
   running.add(child)
   let stdout = ''
   let stderr = ''
@@ -60,9 +60,10 @@ function start(args, input = '', more = {}) {
   return { child, closed }
 }
 
-// What a hook prints for one call. "seconds" is how long it may wait.
+// What a hook prints for one call. "seconds" is how long it may wait. The app starts it in a folder of its own and without
+// HWYL_HOME.
 function hook(tool, input, seconds = 30) {
-  const { child, closed } = start([GATES[tool], home, ...(seconds ? [String(seconds)] : [])], typeof input === 'string' ? input : JSON.stringify(input))
+  const { child, closed } = start([GATES[tool], home, ...(seconds ? [String(seconds)] : [])], typeof input === 'string' ? input : JSON.stringify(input), { HWYL_HOME: undefined }, root)
   const said = closed.then(({ stdout, stderr }) => {
     assert.equal(stderr, '')
     return stdout && JSON.parse(stdout)
@@ -70,11 +71,14 @@ function hook(tool, input, seconds = 30) {
   return { child, said }
 }
 
-const agy = (name, args, conversation = 'a1', top = conversation) => ({ hookEventName: 'PreToolUse', toolCall: { name, args }, conversationId: conversation, rootConversationId: top })
+const agy = (name, args, conversation = 'a-1', top = conversation) => ({ hookEventName: 'PreToolUse', toolCall: { name, args }, conversationId: conversation, rootConversationId: top })
 const agyShell = (command, more, ...ids) => agy('run_command', { CommandLine: command, ...more }, ...ids)
 const agyMcp = (tool, args, ...ids) => agy('call_mcp_tool', { ServerName: 'notes', ToolName: tool, Arguments: args }, ...ids)
-const grokShell = (command, more) => ({ hook_event_name: 'beforeShellExecution', conversation_id: 'g1', command, ...more })
-const grokMcp = (tool, args, more) => ({ hook_event_name: 'beforeMCPExecution', conversation_id: 'g1', command: 'node server.mjs', mcp_server_name: 'notes', tool_name: tool, tool_input: args, ...more })
+const grokShell = (command, more) => ({ hook_event_name: 'beforeShellExecution', conversation_id: 'g-1', command, ...more })
+const grokMcp = (tool, args, more) => ({ hook_event_name: 'beforeMCPExecution', conversation_id: 'g-1', command: 'node server.mjs', mcp_server_name: 'notes', tool_name: tool, tool_input: args, ...more })
+
+// Grok can change a command only at this step, which comes before the one that judges it.
+const grokTool = (command, more) => ({ hook_event_name: 'preToolUse', conversation_id: 'g-1', tool_name: 'Shell', tool_input: { command, cwd: project }, ...more })
 
 const shell = { antigravity: agyShell, grok: grokShell }
 const mcp = { antigravity: tool => agyMcp(tool, { text: 'hi' }), grok: tool => grokMcp(tool, '{"text":"hi"}') }
@@ -121,11 +125,11 @@ async function strangerAt(t, port, answer = (request, response) => response.end(
 // A chat of each app joins from inside, as "hwyl join" does.
 async function joinBoth() {
   rmSync(home, { recursive: true, force: true })
-  for (const me of ['antigravity:a1', 'grok:g1']) {
+  for (const me of ['antigravity:a-1', 'grok:g-1']) {
     const { code, stderr } = await start([CLI, 'join'], '', { HWYL_ME: me }).closed
     assert.equal(code, 0, stderr)
   }
-  return read(join(home, 'seats', 'grok-g1.json')).chat
+  return read(join(home, 'seats', 'grok-g-1.json')).chat
 }
 
 test('a chat that is not in Hwyl goes on as the app has it, and so does what is not risky', async t => {
@@ -144,24 +148,39 @@ test('a chat that is not in Hwyl goes on as the app has it, and so does what is 
   assert.deepEqual(await page.asks(), [])
 })
 
-// The app's sandbox cannot run Hwyl, so the hook sends the message. The command it leaves is run here as the app then runs
+// What a chat, or a helper of it, runs in place of a message to Hwyl. The hook approves nothing, and in Antigravity what is left
+// runs in the sandbox.
+const SENDERS = {
+  async antigravity(command) {
+    const { overwrite, ...approval } = await hook('antigravity', agyShell(command, { BypassSandbox: true }, 'helper', 'a-1')).said
+    assert.deepEqual([approval, overwrite.BypassSandbox], [{}, false])
+    return overwrite.CommandLine
+  },
+  async grok(command) {
+    const { updated_input: { command: left, ...other }, ...approval } = await hook('grok', grokTool(command, { conversation_id: 'helper', parent_agent_id: 'g-1' })).said
+    assert.deepEqual([approval, other], [{}, {}])
+    assert.deepEqual(await hook('grok', grokShell(left)).said, {})
+    return left
+  },
+}
+
+// The app's sandbox cannot write to Hwyl, so the hook sends the message. The command it leaves is run here as the app then runs
 // it, with no "hwyl" on the PATH and nothing that names Hwyl's folder.
-test('the hook sends a message to Hwyl from a joined Antigravity chat, and the sandbox only prints what Hwyl says, which is in no argument', async () => {
+for (const [tool, leftOf] of Object.entries(SENDERS)) test(`the hook sends a message to Hwyl from a joined ${tool} chat, and the sandbox only prints what Hwyl says, which is in no argument`, async () => {
   const chat = await joinBoth()
+  const me = { antigravity: 'antigravity-a-1', grok: 'grok-g-1' }[tool]
   const id = '000000000000001-ab'
-  write(join(home, 'messages', id + '.json'), { id, at: Date.now(), chat, chats: [chat], from: 'user', to: ['antigravity-a1'], text: 'Is it done?' })
+  write(join(home, 'messages', id + '.json'), { id, at: Date.now(), chat, chats: [chat], from: 'user', to: [me], text: 'Is it done?' })
   // Claude Code is in reach while it beats. This one stays in reach for the whole test.
   write(join(home, 'members', 'claude-c1.json'), { id: 'claude-c1', tool: 'claude', session: 'c1', joinedAt: Date.now(), beat: Date.now() + 3_600_000, cwd: project })
   write(join(home, 'seats', 'claude-c1.json'), { chat, since: Date.now() })
   const run = async command => {
-    const { overwrite, ...approval } = await hook('antigravity', agyShell(command, { BypassSandbox: true }, 'helper', 'a1')).said
-    // The hook approves nothing, and what is left runs in the sandbox.
-    assert.deepEqual([approval, overwrite.BypassSandbox], [{}, false])
+    const left = await leftOf(command)
     // Others on the computer can read the arguments of a process, but not this file in the user's temporary folder.
-    const [, file, code] = /^command cat '([^']+)'; \(exit (\d+)\)$/.exec(overwrite.CommandLine)
+    const [, file, code] = /^command cat '([^']+)'; \(exit (\d+)\)$/.exec(left)
     assert.deepEqual([dirname(file), statSync(file).mode & 0o777], [root, 0o600])
     // The user's shell can have a "cat" of its own.
-    const ran = spawnSync('/bin/sh', ['-c', 'cat() { echo mine; }\n' + overwrite.CommandLine], { env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
+    const ran = spawnSync('/bin/sh', ['-c', 'cat() { echo mine; }\n' + left], { env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
     assert.deepEqual([ran.stdout, ran.status], [readFileSync(file, 'utf8'), Number(code)])
     return ran
   }
@@ -169,13 +188,14 @@ test('the hook sends a message to Hwyl from a joined Antigravity chat, and the s
   const messages = () => readdirSync(join(home, 'messages')).filter(name => name.endsWith('.json')).map(name => read(join(home, 'messages', name)))
   const replied = await run(`hwyl reply ${id} <<'EOF'\nYes. "git push" was not run, $HOME stays as written.\nEOF`)
   assert.deepEqual([replied.status, replied.stdout], [0, 'hwyl: Hwyl has your answer\n'])
-  assert.deepEqual(messages().filter(({ replyTo }) => replyTo === id).map(({ from, text }) => [from, text]), [['antigravity-a1', 'Yes. "git push" was not run, $HOME stays as written.']])
-  const again = await run(`hwyl reply ${id} <<'EOF'\nTwice\nEOF`)
+  assert.deepEqual(messages().filter(({ replyTo }) => replyTo === id).map(({ from, text }) => [from, text]), [[me, 'Yes. "git push" was not run, $HOME stays as written.']])
+  // Hwyl says no to this one before it has read it.
+  const again = await run(`hwyl reply ${id} <<'EOF'\n${'Twice '.repeat(50_000)}\nEOF`)
   assert.equal(again.status, 1)
   assert.match(again.stdout, /already answered/)
   // "tell" waits for the answer, and what another agent wrote is printed as it is, whatever a shell would make of it.
   const told = run("hwyl tell --to claude --new-task <<'EOF'\nWhat do you think?\nEOF")
-  const question = await until(() => messages().find(({ from, to }) => from === 'antigravity-a1' && to[0] === 'claude-c1'))
+  const question = await until(() => messages().find(({ from, to }) => from === me && to[0] === 'claude-c1'))
   assert.equal(question.text, 'What do you think?')
   const answer = "It's fine. Keep `id`, $(id) and %s as they are."
   const answered = await start([CLI, 'reply', question.id], answer, { HWYL_ME: 'claude:c1' }).closed
@@ -185,15 +205,61 @@ test('the hook sends a message to Hwyl from a joined Antigravity chat, and the s
   assert.ok(heard.stdout.endsWith(answer + '\n'), heard.stdout)
 })
 
+test('the hook sends a message from the folder of the chat, so "tell" offers the chats of that project first', async t => {
+  await joinBoth()
+  // Stands in for "codex app-server".
+  const codex = join(root, 'codex')
+  const data = [{ id: 'other', cwd: root, updatedAt: 2 }, { id: 'here', cwd: project, updatedAt: 1 }]
+  writeFileSync(codex, `#!/usr/bin/env node
+process.stdin.on('data', lines => {
+  for (const line of String(lines).trim().split('\\n')) console.log(JSON.stringify({ id: JSON.parse(line).id, result: { data: ${JSON.stringify(data)} } }))
+})
+`, { mode: 0o755 })
+  env.CODEX_APP_RUNTIME_CLI_PATH = codex
+  t.after(() => (env.CODEX_APP_RUNTIME_CLI_PATH = away('codex')))
+  for (const leftOf of Object.values(SENDERS)) {
+    const { stdout } = spawnSync('/bin/sh', ['-c', await leftOf("hwyl tell --to codex <<'EOF'\nHello\nEOF")], { encoding: 'utf8' })
+    assert.deepEqual(stdout.match(/^codex-\w+/gm), ['codex-here', 'codex-other'])
+  }
+})
+
+test('the hook stops waiting for another agent before the app gives up on it, and one that cannot send lets the command go on', { timeout: 30_000 }, async () => {
+  const chat = await joinBoth()
+  // The folder of the chat can be gone, such as a worktree that it removed.
+  const member = join(home, 'members', 'grok-g-1.json')
+  write(member, { ...read(member), cwd: away('folder') })
+  write(join(home, 'members', 'claude-c1.json'), { id: 'claude-c1', tool: 'claude', session: 'c1', joinedAt: Date.now(), beat: Date.now() + 3_600_000, cwd: project })
+  write(join(home, 'seats', 'claude-c1.json'), { chat, since: Date.now() })
+  // Of two times Hwyl takes the last one.
+  const message = "hwyl tell --to claude --new-task --timeout 0 --timeout 900 <<'EOF'\nWhat do you think?\nEOF"
+  const { updated_input: { command } } = await hook('grok', grokTool(message), 1).said
+  const { stdout, status } = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8' })
+  assert.equal(status, 2)
+  assert.match(stdout, /no answer yet, nothing is lost/)
+  // When something ends Hwyl's command, the chat must not take that for an answer.
+  const { said } = hook('grok', grokTool(message))
+  const names = folder => readdirSync(join(home, folder)).filter(name => name.endsWith('.json'))
+  await until(() => names('messages').length === 2)
+  process.kill(parseInt(names('waits/grok-g-1')[0]))
+  assert.match((await said).updated_input.command, /; \(exit 1\)$/)
+  // No program can be started with a word this long.
+  assert.deepEqual(await hook('grok', grokTool(message.replace('claude', 'x'.repeat(2_000_000)))).said, {})
+  assert.equal(names('messages').length, 2)
+})
+
 test('the hook runs only the message form itself', async () => {
   await joinBoth()
   const message = "hwyl reply 1-ab <<'EOF'\nDone\nEOF"
   for (const command of ['hwyl who', 'hwyl reply 1-ab', 'echo done | hwyl reply 1-ab', 'hwyl reply 1-ab <<EOF\n$(id)\nEOF', message + '\necho done', 'cd /tmp && ' + message, "hwyl close <<'EOF'\nx\nEOF"]) {
     assert.deepEqual(await hook('antigravity', agyShell(command)).said, {}, command)
+    assert.deepEqual(await hook('grok', grokTool(command)).said, {}, command)
   }
+  // A chat that is not in Hwyl, and a helper whose chat Hwyl cannot find out.
+  for (const other of [{}, { parent_agent_id: 'unknown' }]) assert.deepEqual(await hook('grok', grokTool(message, { conversation_id: 'other', ...other })).said, {})
   // The shell ends the message at its first end mark, and runs what follows.
   for (const more of ['\ngit push', '\ngit push\nEOF']) {
     assert.equal((await hook('antigravity', agyShell(message + more)).said).decision, 'force_ask')
+    assert.deepEqual(await hook('grok', grokTool(message + more)).said, {})
     assert.equal((await hook('grok', grokShell(message + more)).said).permission, 'ask')
   }
   assert.deepEqual(await hook('antigravity', agy('manage_task', { Action: 'send_input', Input: message.replace('Done', 'I ran no git push') })).said, {})
@@ -246,13 +312,13 @@ test('other tools that type a command, a tool with a name of its own and a subag
     // A server without a name is known by its address or its command, so that "always" does not cover every other one.
     ['grok', grokMcp('send', '{}', { mcp_server_name: undefined, url: 'https://notes.invalid' }), '{}', 'Grok wants to use https://notes.invalid/send'],
     ['grok', grokMcp('send', '{}', { mcp_server_name: undefined }), '{}', 'Grok wants to use node server.mjs/send'],
-    ['antigravity', agyShell('git push', {}, 'helper', 'a1'), 'git push', 'Antigravity wants to run a command'],
-    ['grok', grokShell('git push', { conversation_id: 'helper', parent_agent_id: 'g1' }), 'git push', 'Grok wants to run a command'],
+    ['antigravity', agyShell('git push', {}, 'helper', 'a-1'), 'git push', 'Antigravity wants to run a command'],
+    ['grok', grokShell('git push', { conversation_id: 'helper', parent_agent_id: 'g-1' }), 'git push', 'Grok wants to run a command'],
   ]
   for (const [tool, input, detail, title] of cases) {
     const { said } = hook(tool, input)
     const ask = await page.asked()
-    assert.deepEqual([ask.member, ask.detail, ask.title], [tool === 'grok' ? 'grok-g1' : 'antigravity-a1', detail, title])
+    assert.deepEqual([ask.member, ask.detail, ask.title], [tool === 'grok' ? 'grok-g-1' : 'antigravity-a-1', detail, title])
     await page.api('POST', 'asks', { id: ask.id, choice: 'yes' })
     assert.ok(yes[tool](await said))
   }
@@ -274,13 +340,13 @@ test('without Hwyl the app asks about a command, and an MCP call runs by its rul
   await (await serve(t)).stop()
   await checkClosed()
   // One from before the chat joined does not wait for it.
-  write(join(home, 'messages', '000000000000001-aaaaaa.json'), { id: '000000000000001-aaaaaa', at: 1, from: 'user', to: ['antigravity-a1', 'grok-g1'], chats: [], text: 'go' })
+  write(join(home, 'messages', '000000000000001-aaaaaa.json'), { id: '000000000000001-aaaaaa', at: 1, from: 'user', to: ['antigravity-a-1', 'grok-g-1'], chats: [], text: 'go' })
   await checkClosed()
   // An answer to what the chat itself asked does not wait either.
-  write(join(home, 'messages', '999999999999999-bbbbbb.json'), { id: '999999999999999-bbbbbb', at: Date.now(), from: 'claude-c1', to: ['antigravity-a1', 'grok-g1'], replyTo: '000000000000001-bbbbbb', chats: [], text: 'yes' })
+  write(join(home, 'messages', '999999999999999-bbbbbb.json'), { id: '999999999999999-bbbbbb', at: Date.now(), from: 'claude-c1', to: ['antigravity-a-1', 'grok-g-1'], replyTo: '000000000000001-bbbbbb', chats: [], text: 'yes' })
   await checkClosed()
 
-  const member = { antigravity: 'antigravity-a1', grok: 'grok-g1' }
+  const member = { antigravity: 'antigravity-a-1', grok: 'grok-g-1' }
   for (const [i, tool] of TOOLS.entries()) {
     const id = String(Date.now() + i).padStart(15, '0') + '-aaaaaa'
     write(join(home, 'messages', id + '.json'), { id, at: Date.now(), from: 'user', to: [member[tool]], chats: [], text: 'go' })
@@ -373,7 +439,7 @@ test('a question goes when its hook gives up, its chat leaves or the chat of Hwy
 
   const taken = hook('antigravity', agyShell('git push'))
   await page.asked()
-  await page.api('DELETE', 'members', { id: 'antigravity-a1' })
+  await page.api('DELETE', 'members', { id: 'antigravity-a-1' })
   assert.ok(no.antigravity(await taken.said))
   await gone()
 
@@ -442,7 +508,7 @@ test('a hook lets a call run only on a word of lib/gate.mjs that it knows', asyn
 test('the page takes a question only with its key, a title and a chat that is in Hwyl', async t => {
   await joinBoth()
   const page = await serve(t)
-  const question = { member: 'grok-g1', command: 'git push', title: 'Grok wants to run a command' }
+  const question = { member: 'grok-g-1', command: 'git push', title: 'Grok wants to run a command' }
   const { port } = page.page
   assert.equal((await fetch('http://127.0.0.1:' + port + '/api/hook', { method: 'POST', body: JSON.stringify(question) })).status, 401)
   assert.equal((await page.call('POST', '/api/hook', { ...question, title: undefined })).status, 400)
@@ -450,11 +516,16 @@ test('the page takes a question only with its key, a title and a chat that is in
   assert.deepEqual(await page.asks(), [])
 })
 
-test('input that cannot be read ends in a question in the app', async () => {
+test('what cannot be read ends in a question in the app, or in a no to an MCP call of Grok', async () => {
   await joinBoth()
   assert.equal((await hook('antigravity', 'nonsense').said).decision, 'force_ask')
-  assert.equal((await hook('antigravity', { conversationId: 'a1' }).said).decision, 'force_ask')
+  assert.equal((await hook('antigravity', { conversationId: 'a-1' }).said).decision, 'force_ask')
   assert.equal((await hook('grok', 'nonsense').said).permission, 'ask')
+  rmSync(join(home, 'members'), { recursive: true })
+  write(join(home, 'members'), 'no folder')
+  assert.equal((await hook('grok', grokShell('git push')).said).permission, 'ask')
+  assert.equal((await hook('grok', grokMcp('write', '{}')).said).permission, 'deny')
+  assert.deepEqual(await hook('grok', grokTool("hwyl reply 1-ab <<'EOF'\nDone\nEOF")).said, {})
 })
 
 test('the hook of an older Hwyl, which cannot wait, asks in the app as before', async t => {
@@ -491,16 +562,16 @@ test('setup gives both apps a hook that outlasts the wait, keeps other hooks and
   const gated = new RegExp('^(' + matcher + ')$')
   for (const name of ['run_command', 'run_workflow', 'manage_task', 'send_command_input', 'call_mcp_tool', 'mcp_notes_write']) assert.match(name, gated)
   assert.doesNotMatch('read_file', gated)
-  const { beforeShellExecution: [grok], beforeMCPExecution: [grokForMcp] } = read(grokHooks).hooks
+  const { preToolUse: [grokForHwyl], beforeShellExecution: [grok], beforeMCPExecution: [grokForMcp] } = read(grokHooks).hooks
   const printing = join(user, 'printing.mjs')
   writeFileSync(printing, 'console.log(JSON.stringify(process.argv.slice(2)))')
   // Grok Build takes no answer after 15 minutes.
-  for (const [tool, { command, timeout }, minutes] of [['antigravity', entry, 7 * 24 * 60], ['grok', grok, 14], ['grok', grokForMcp, 14]]) {
+  for (const [tool, { command, timeout }, minutes] of [['antigravity', entry, 7 * 24 * 60], ['grok', grokForHwyl, 14], ['grok', grok, 14], ['grok', grokForMcp, 14]]) {
     const handed = JSON.parse(spawnSync('/bin/sh', ['-c', command.replace(GATES[tool], printing)], { env, encoding: 'utf8' }).stdout)
     assert.deepEqual(handed, [home, String(minutes * 60)])
     assert.ok(timeout > minutes * 60)
   }
-  assert.deepEqual([grok.failClosed, grokForMcp.failClosed], [true, true])
+  assert.deepEqual([grokForHwyl, grok, grokForMcp].map(({ failClosed }) => failClosed), [true, true, true])
   const odd = "/disks/Bob's tools/bin/node"
   assert.equal(nodeOf(hookCommand({ node: odd, gate: '/gate.mjs', home, seconds: 1, tool: 'grok', lost: {} })), odd)
 
@@ -529,6 +600,9 @@ test('setup gives both apps a hook that outlasts the wait, keeps other hooks and
       assert.deepEqual([run(gone, input).status, run(gone, input).stdout], [0, '{}\n'])
     }
   }
+  // Without the gate a message stays as the chat wrote it, and the step after this one asks.
+  write(join(home, 'members', 'grok-in-hwyl.json'), {})
+  assert.equal(run(grokForHwyl.command.replace(nodeOf(grokForHwyl.command), away('node')), grokTool("hwyl reply 1-ab <<'EOF'\nDone\nEOF")).stdout, '{}')
 
   // Homebrew deletes the folder of a version when it updates Node. Its link stays and leads to the new one.
   const started = join(user, 'brew', 'Cellar', 'node@22', '22.18.0_1', 'bin', 'node')
@@ -536,11 +610,11 @@ test('setup gives both apps a hook that outlasts the wait, keeps other hooks and
   const withBrew = { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(`process.execPath = ${JSON.stringify(started)}`)}` }
   const nodes = () => [Object.values(read(agyHooks)).at(-1).PreToolUse[0].hooks[0], ...Object.values(read(grokHooks).hooks).flat()].map(({ command }) => nodeOf(command))
   assert.equal(setup('', withBrew).status, 0)
-  assert.deepEqual(nodes(), Array(3).fill(started))
+  assert.deepEqual(nodes(), Array(4).fill(started))
   mkdirSync(dirname(link), { recursive: true })
   symlinkSync(process.execPath, link)
   assert.equal(setup('', withBrew).status, 0)
-  assert.deepEqual(nodes(), Array(3).fill(link))
+  assert.deepEqual(nodes(), Array(4).fill(link))
 
   assert.equal(setup('--remove').status, 0)
   assert.deepEqual(read(agyHooks), { 'my-gate': own })

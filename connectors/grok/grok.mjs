@@ -18,8 +18,10 @@ const GATE = fileURLToPath(new URL('./joined.mjs', import.meta.url))
 // The gate of any copy of Hwyl ends like this.
 const ANY_GATE = join('/connectors', 'grok', "joined.mjs'")
 const LOST = lostIn('~/.cursor/hooks.json')
-// What the shell answers at each step without the gate, see hookCommand(). A hook cannot make Grok ask about an MCP call.
+// What the shell answers at each step without the gate, see hookCommand(). A hook cannot make Grok ask about an MCP call. The
+// first step is there for messages to Hwyl only, and the second one comes after it.
 const STEPS = {
+  preToolUse: {},
   beforeShellExecution: { permission: 'ask', user_message: LOST },
   beforeMCPExecution: { permission: 'deny', user_message: LOST, agent_message: `${LOST}. Tell the user, and do not look for another way.` },
 }
@@ -76,7 +78,13 @@ function readHooks() {
 const withoutComments = text => text.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')
 
 // With "failClosed" Grok refuses the call when the hook fails or runs out of time.
-const entryOf = (step, node) => ({ command: hookCommand({ node, gate: GATE, home, seconds: WAIT_SECONDS, tool: 'grok', lost: STEPS[step] }), timeout: LIMIT_SECONDS, failClosed: true })
+const entryOf = (step, node) => ({
+  command: hookCommand({ node, gate: GATE, home, seconds: WAIT_SECONDS, tool: 'grok', lost: STEPS[step] }),
+  // This step comes before every tool, the other two only where they are needed.
+  ...(step === 'preToolUse' && { matcher: 'Shell' }),
+  timeout: LIMIT_SECONDS,
+  failClosed: true,
+})
 
 // Puts Hwyl's entries in place of those an earlier Hwyl left, or takes them out, and keeps all other hooks of the user.
 function editHooks(node) {
@@ -107,8 +115,8 @@ export const gate = {
   remove: () => editHooks(),
 }
 
-// Both hooks are what add() makes for this gate and this folder of Hwyl, with a node that still runs. Nothing may be added:
-// a "matcher" would let the app leave them out.
+// All hooks are what add() makes for this gate and this folder of Hwyl, with a node that still runs. Nothing may be added:
+// another "matcher" would let the app leave them out.
 function isGated() {
   const hooks = readHooks()?.hooks
   const isOurs = (step, hook) => {
