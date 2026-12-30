@@ -10,7 +10,7 @@ import { after, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
-import { openPage, proofOf, verdictOn } from '../lib/gate.mjs'
+import { isUnseen, openPage, proofOf, verdictOn } from '../lib/gate.mjs'
 import { addressOf, reach } from '../page/news.js'
 
 // Whether what has the port of Hwyl is Hwyl, as the hooks and the page in the browser find out.
@@ -50,6 +50,8 @@ async function programAt(t, answer) {
 
 const sent = heard => heard.map(({ path, key }) => (key ? `${path} with ${key}` : path))
 const NO_KEY = { status: 401, message: 'This address has no valid key. Run: hwyl open' }
+// A message to another agent goes without a question only when this is Hwyl.
+const TELL = "hwyl tell --to pi <<'EOF'\nPlease change it\nEOF"
 // The page then says that Hwyl is closed.
 const isAway = error => error.status === undefined
 
@@ -92,8 +94,12 @@ test('before anybody gets the key, what has the port of Hwyl proves that it has 
 
   // On a busy computer Hwyl needs some seconds.
   say = (...what) => setTimeout(asHwyl, 250, ...what)
-  assert.deepEqual(await openPage(home), page)
+  assert.deepEqual([await openPage(home), await isUnseen(home, TELL)], [page, false])
   assert.deepEqual(await reach(place, page.key, 'GET', 'state'), { chats: [] })
+
+  // One that proves who it is and then says no more.
+  say = (response, text) => text && asHwyl(response, text)
+  assert.equal(await isUnseen(home, TELL), true)
 
   for (const [what, answer, refusal, state] of [
     ['yes to everything', response => response.end('{"yes":true}'), NO_KEY],
@@ -114,17 +120,17 @@ test('before anybody gets the key, what has the port of Hwyl proves that it has 
     assert.equal(addressOf('k', 'home'), '/#k/home')
     say = answer
     heard.length = 0
-    const all = [openPage(home), verdictOn(home, 'grok-g1', { command: 'git push' }, 30), verdictOn(home, 'grok-g1', { tool: 'notes/write' }, 30), assert.rejects(reach(place, page.key, 'POST', 'asks', { choice: 'yes' }), refusal, what)]
-    assert.deepEqual(await Promise.race([Promise.all(all), sleep(5000, 'it holds them up', { ref: false })]), [state, state ?? 'app', state ? 'off' : 'free', undefined], what)
-    assert.deepEqual(sent(heard), Array(4).fill('/api/proof'), what)
+    const all = [openPage(home), verdictOn(home, 'grok-g1', { command: 'git push' }, 30), verdictOn(home, 'grok-g1', { tool: 'notes/write' }, 30), isUnseen(home, TELL), assert.rejects(reach(place, page.key, 'POST', 'asks', { choice: 'yes' }), refusal, what)]
+    assert.deepEqual(await Promise.race([Promise.all(all), sleep(5000, 'it holds them up', { ref: false })]), [state, state ?? 'app', state ? 'off' : 'free', true, undefined], what)
+    assert.deepEqual(sent(heard), Array(5).fill('/api/proof'), what)
     // A reload of the tab does not give the key away either.
     assert.equal(addressOf('k', 'home'), '/#/home', what)
   }
   assert.deepEqual([...new Set(limits.calls.map(call => call.arguments[0]))], [10_000])
   // What a browser kept under a path of this port can be from a stranger. The page takes no answer from there, and puts its
-  // own address right.
+  // own address right. Only a hook asks for "seen", and it keeps nothing.
   const kept = asked.calls.map(({ arguments: [address, { cache }] }) => `${new URL(address).pathname} ${cache}`)
-  assert.deepEqual([...new Set(kept)].sort(), ['/ reload', '/api/proof undefined', '/api/state no-store'])
+  assert.deepEqual([...new Set(kept)].sort(), ['/ reload', '/api/proof undefined', '/api/seen undefined', '/api/state no-store'])
   close()
   assert.equal(await openPage(home), undefined)
   await assert.rejects(reach(place, page.key, 'GET', 'state'), isAway)

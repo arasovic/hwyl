@@ -2,15 +2,16 @@
 // risky and every MCP call wait for the user's OK on Hwyl's page, also what the app otherwise runs by itself. When Hwyl
 // cannot ask, "ask" makes Grok ask about a command in the app. It cannot ask about an MCP call from a hook, so that does not
 // run, or goes on as the app has it when Hwyl is closed and no message from it is being answered. This hook sends a message to
-// Hwyl itself, because the app's sandbox cannot. A chat that is not in Hwyl, and all else in one that is, goes on as the app
-// has it. "hwyl setup" adds this to the user's hooks, see hookCommand(). It is started as:
+// Hwyl itself, because the app's sandbox cannot. While no browser shows the page, the app first asks about one to another
+// agent. A chat that is not in Hwyl, and all else in one that is, goes on as the app has it. "hwyl setup" adds this to the
+// user's hooks, see hookCommand(). It is started as:
 //   node joined.mjs <Hwyl's folder> <seconds to wait>
 // Grok lets a command run when a hook fails, unless its entry says otherwise, so each failure here ends in "ask", or in a no
 // to an MCP call. When only the sending fails, the command goes on and is judged at the step after it.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { isHwylMessage, send, verdictOn } from '../../lib/gate.mjs'
+import { isHwylMessage, isUnseen, send, UNSEEN, verdictOn } from '../../lib/gate.mjs'
 import { isRisky } from '../../lib/risky.mjs'
 import { call } from './daemon.mjs'
 
@@ -70,6 +71,11 @@ const LOST = 'Hwyl cannot tell which chat this helper works for'
 const askLost = { ...ask, user_message: `${LOST}, so this waits for your OK` }
 const offLost = { ...off, user_message: `${LOST}, and Grok cannot ask you about an MCP call, so it does not run. Let the chat itself make the call` }
 
+const askUnseen = { ...ask, user_message: UNSEEN }
+// Also after a yes the app runs a command in the sandbox when the chat did not ask to leave it, and there it cannot reach Hwyl.
+const LEAVE = 'No browser shows Hwyl\'s page, so the user has to allow this message. Run the same command again with required_permissions: ["all"], and the app asks them. If you cannot, tell them to run: hwyl open'
+const boxed = { permission: 'deny', user_message: LEAVE, agent_message: LEAVE }
+
 // "Always" on the page counts for one tool of one server.
 function mcpQuestion({ mcp_server_name: server, url, command, tool_name: name, tool_input: input }) {
   const tool = `${server ?? url ?? command}/${name}`
@@ -85,14 +91,16 @@ async function answer() {
     // Only here a hook can change a command. What it leaves is judged at the next step as any other.
     const command = input.tool_input?.command
     const member = typeof command === 'string' && isHwylMessage(command) && (await memberOf(input, joined))
-    return member ? { updated_input: { command: send(home, member, command, Number(seconds)) } } : {}
+    return member && !(await isUnseen(home, command)) ? { updated_input: { command: send(home, member, command, Number(seconds)) } } : {}
   }
-  const { command = '' } = input
+  const command = String(input.command ?? '')
   // What an MCP tool does is not known. Its "command" is the server's, not one to judge.
   const isMcp = step === 'beforeMCPExecution'
-  if (!joined.length || (!isMcp && (!isRisky(command) || isHwylMessage(command)))) return {}
+  const isAsked = isMcp || (isRisky(command) && !isHwylMessage(command))
+  if (!joined.length || (!isAsked && !(await isUnseen(home, command)))) return {}
   const member = await memberOf(input, joined)
   if (member === undefined) return {}
+  if (!isAsked) return input.sandbox ? boxed : askUnseen
   if (!member) return isMcp ? offLost : askLost
   if (!seconds) return isMcp ? off : ask
   const question = isMcp ? mcpQuestion(input) : { command, title: 'Grok wants to run a command', detail: command }
