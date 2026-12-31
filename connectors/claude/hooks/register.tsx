@@ -38,6 +38,14 @@ const RISKY = [
 ]
 export const isRisky = (command: string) => RISKY.some(pattern => pattern.test(command))
 
+// Copies too, from lib/gate.mjs.
+const TELL = /\bhwyl\b(?!\s+reply\b)(?:\\\n|[^|;&\n]){0,300}?\btell\b/i
+export const UNSEEN = "No browser shows Hwyl's page, so you would not see what the other agent does. It may change files without asking you"
+
+// The tools that run a command.
+const SHELLS = /^(?:Bash|PowerShell|Monitor)$/
+const commandOf = (input: unknown) => String((input as { command?: unknown }).command)
+
 const room = atom({ plugin: 'hwyl', key: 'room' } as const, null as HwylRoom | null)
 // On from a turn another agent asked for until a person's prompt or leaving, background turns included: risky commands are denied.
 const guard = atom({ plugin: 'hwyl', key: 'guard' } as const, false)
@@ -238,10 +246,19 @@ export const register: Register = on => {
     return result
   })
 
-  on('tool.call', { tool: ['Bash', 'Monitor'] }, async ($, e, next) => {
-    if (!isRisky(String((e as { command?: unknown }).command)) || !(await read($, guard))) return next(e)
+  on('tool.call', { tool: SHELLS }, async ($, e, next) => {
+    if (!isRisky(commandOf(e)) || !(await read($, guard))) return next(e)
     return { deny: DENY }
-  }).catch(($, e, next) => (next.called || !isRisky(String((e as { command?: unknown }).command)) ? next(e) : { deny: DENY }))
+  }).catch(($, e, next) => (next.called || !isRisky(commandOf(e)) ? next(e) : { deny: DENY }))
+
+  // The user sees on Hwyl's page what the other agent does. While no browser shows it, they are asked before a message goes, also
+  // in a mode that asks about nothing.
+  on('tool.check', { tool: SHELLS }, async ($, e, next) => {
+    const verdict = await next(e)
+    if (verdict.decision === 'deny' || !TELL.test(commandOf(e.input))) return verdict
+    const isSeen = await $.process.run(['hwyl', 'seen']).then(({ exitCode }) => exitCode === 0, () => false)
+    return isSeen ? verdict : { decision: 'ask', reason: UNSEEN }
+  }).catch(($, e, next) => (TELL.test(commandOf(e.input)) ? { decision: 'ask', reason: UNSEEN } : next(e)))
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const r = await read($, room)

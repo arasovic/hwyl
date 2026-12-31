@@ -53,7 +53,7 @@ function load(mode = 'tui') {
     sendMessage() {},
   })
   const ui = { notify() {}, setStatus() {}, confirm: async (...question) => (user.asked.push(question), user.yes) }
-  const ctx = { mode, ui, cwd: home, signal: AbortSignal.timeout(60_000), isIdle: () => true, hasPendingMessages: () => false, sessionManager: { getSessionId: () => 's1' } }
+  const ctx = { mode, hasUI: ['tui', 'rpc'].includes(mode), ui, cwd: home, signal: AbortSignal.timeout(60_000), isIdle: () => true, hasPendingMessages: () => false, sessionManager: { getSessionId: () => 's1' } }
   return { user, ctx, on, hwyl: verb => commands.hwyl(verb, ctx), run: (command, toolName = 'bash') => on.tool_call({ toolName, input: { command } }, ctx) }
 }
 
@@ -116,19 +116,40 @@ test('while no browser shows the page, Pi asks before a message to another agent
   pi.user.asked.length = 0
   for (const command of ['ls', TELL.replace('tell --to claude', 'reply 1-ab')]) assert.equal(await pi.run(command), undefined)
   assert.equal(await pi.run(TELL, 'another_tool'), undefined)
-  // A Pi that Hwyl started, and one that answers once, have no window to ask in.
-  for (const mode of ['rpc', 'print', 'json']) assert.equal(await load(mode).run(TELL), undefined)
+  // An editor that runs Pi shows the question. `pi -p` has nobody to ask, so nothing goes from there.
+  const editor = load('rpc')
+  assert.equal((await editor.run(TELL)).block, true)
+  editor.user.yes = true
+  assert.equal(await editor.run(TELL), undefined)
+  assert.equal(editor.user.asked.length, 2)
+  for (const mode of ['print', 'json']) {
+    const { block, reason } = await load(mode).run(TELL)
+    assert.equal(block, true)
+    assert.match(reason, /^No browser shows Hwyl's page.* run hwyl open/)
+  }
+  // An agent that Hwyl started works for a message that the user wrote or allowed.
+  process.env.HWYL_ME = 'pi:s1'
+  const hosted = load('rpc')
+  assert.equal(await hosted.run(TELL), undefined)
+  assert.deepEqual(hosted.user.asked, [])
+  delete process.env.HWYL_ME
 
   // Stands in for a Hwyl whose page is open.
   const page = { key: 'k', canProve: true }
+  let isEarly = true
   const server = createServer(({ url }, response) => {
     const { pathname, searchParams } = new URL(url, 'http://hwyl')
-    response.writeHead(['/api/proof', '/api/seen'].includes(pathname) ? 200 : 404).end(pathname === '/api/proof' ? proofOf(page, searchParams.get('of')) : '{}')
+    const isSeen = pathname === '/api/seen' && !isEarly
+    if (pathname === '/api/seen') isEarly = false
+    response.writeHead(pathname === '/api/proof' || isSeen ? 200 : 404).end(pathname === '/api/proof' ? proofOf(page, searchParams.get('of')) : '{}')
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
   page.port = server.address().port
   writeFileSync(join(home, 'page.json'), JSON.stringify(page))
+  // After "hwyl open" the browser needs a moment, and `pi -p` cannot ask.
+  assert.equal(await load('print').run(TELL), undefined)
+  assert.equal(isEarly, false)
   assert.equal(await pi.run(TELL), undefined)
   assert.deepEqual(pi.user.asked, [])
 })

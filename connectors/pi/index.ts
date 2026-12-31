@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { Box, Text } from '@earendil-works/pi-tui'
 
-import { isUnseen, UNSEEN } from '../../lib/gate.mjs'
+import { ASK_FIRST, isSeenSoon, isUnseen, UNSEEN } from '../../lib/gate.mjs'
 import { detailOf, isRisky } from '../../lib/risky.mjs'
 import { home, readJson, writeJson } from '../../lib/room.mjs'
 import { card, DENY, isQuestion, outcome } from './logic.ts'
@@ -173,8 +173,10 @@ export default function (pi: ExtensionAPI) {
     if (event.toolName !== 'bash' && event.toolName !== 'powershell') return
     const command = String(event.input.command)
     if (isGuarded && isRisky(command)) return { block: true, reason: DENY }
-    // Pi itself asks about no command. Only a session in a window has somebody to ask, and one that Hwyl started has none.
-    if (ctx.mode !== 'tui' || !(await isUnseen(home, command))) return
+    // Pi itself asks about no command. An agent that Hwyl started works for a message that the user wrote or allowed.
+    if (process.env.HWYL_ME || !(await isUnseen(home, command))) return
+    // `pi -p` has nobody to ask. An editor that runs Pi shows the question.
+    if (!ctx.hasUI) return (await isSeenSoon(home)) ? undefined : { block: true, reason: ASK_FIRST }
     // Pi passes the text to the terminal as it is, where a control character could hide a part of it.
     const shown = command.replace(/(?!\n)\p{Cc}/gu, ' ')
     // It cuts off a question that is higher than the window, and the "Yes" and the "No" with it. The chat has the whole command.

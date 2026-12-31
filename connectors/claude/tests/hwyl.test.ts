@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
 
-import { DENY, isRisky } from '../hooks/register'
+import { DENY, isRisky, UNSEEN } from '../hooks/register'
 
 const DIR = '/h'
 const MEMBER = `${DIR}/members/claude-s1.json`
@@ -11,7 +11,8 @@ type Answer = { replyTo: string; status: string; text: string; to: string[]; fro
 
 // An in-memory file system, a session and a list of what was submitted.
 const harness = (on: On, files: Record<string, string> = {}) => {
-  const hooks: { onSubmit?: () => Promise<unknown>; drop?: string; session?: string } = {}
+  const hooks: { onSubmit?: () => Promise<unknown>; drop?: string; session?: string; isSeen?: boolean; hasNoHwyl?: boolean; isBroken?: boolean } = {}
+  const ran: string[] = []
   const clock = mock.clock(on, { now: 1_000_000 })
   mock.env(on, { HOME: '/home/a', HWYL_HOME: '/h' })
   on('session.cwd', () => ({ value: '/work/My Project' }))
@@ -19,7 +20,13 @@ const harness = (on: On, files: Record<string, string> = {}) => {
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
   on('command.register', () => ({ value: { command: 'hwyl' } }) as never)
-  on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('process.run', (_$, e) => {
+    ran.push(e.argv.join(' '))
+    if (e.argv[0] === 'hwyl' && hooks.hasNoHwyl) return { deny: 'ENOENT' }
+    if (hooks.isBroken) return { value: null } as never
+    const exitCode = e.argv[0] === 'hwyl' && !hooks.isSeen ? 1 : 0
+    return { value: { exitCode, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
   on('fs.write', (_$, e) => {
     files[e.path] = e.text
     return { value: undefined }
@@ -61,7 +68,7 @@ const harness = (on: On, files: Record<string, string> = {}) => {
     const reply = { from: 'claude-s1', name: 'Claude', handle: 'claude', title: '', to: [from], replyTo: id }
     files[`${DIR}/inbox/claude-s1/${id}.json`] = JSON.stringify({ id, isUser, prompt, reply })
   }
-  return { clock, files, prompts, answers, send, hooks }
+  return { clock, files, prompts, answers, send, hooks, ran }
 }
 
 type Engine = Parameters<TestBody>[0]
@@ -251,7 +258,7 @@ test('a background turn that names what a person typed keeps the guard on', asyn
   expect((await bash($, 'git push')).deny).toBeUndefined()
 })
 
-test('the guard also holds for a command that Claude watches', async ($, on) => {
+test('the guard also holds for a command that Claude watches, and in PowerShell', async ($, on) => {
   const { clock, prompts, send } = harness(on)
   await hwyl($)
   send('1-a')
@@ -259,8 +266,40 @@ test('the guard also holds for a command that Claude watches', async ($, on) => 
   await start($, 't1', prompts[0]!)
   const watch = (more: object) => $.tool.call({ tool: 'Monitor', description: 'x', timeout_ms: 1000, ...more } as never)
   expect((await watch({ command: 'git push' })).deny).toBe(DENY)
+  expect((await $.tool.call({ tool: 'PowerShell', command: 'git push' } as never)).deny).toBe(DENY)
   expect((await watch({ command: 'tail -f log' })).deny).toBeUndefined()
   expect((await watch({ ws: { url: 'wss://x.invalid' } })).deny).toBeUndefined()
+})
+
+test('while no browser shows the page, a message to another agent is asked about', async ($, on) => {
+  const { hooks, ran } = harness(on)
+  let decision = 'allow'
+  on('tool.check', () => ({ decision }) as never)
+  const check = (command: unknown, tool = 'Bash') => $.tool.check({ tool, input: { command } } as never)
+  const tell = "hwyl tell --to codex <<'EOF'\nPlease change it\nEOF"
+  for (const tool of ['Bash', 'PowerShell', 'Monitor'])
+    for (const command of [tell, `cd /tmp && ${tell}`, 'hwyl --new-task tell --to pi']) {
+      const { decision, reason } = await check(command, tool)
+      expect([decision, reason], `${tool} ${command}`).toEqual(['ask', UNSEEN])
+    }
+  hooks.hasNoHwyl = true
+  expect((await check(tell)).decision).toBe('ask')
+  hooks.hasNoHwyl = false
+  hooks.isBroken = true
+  expect((await check(tell)).decision).toBe('ask')
+  hooks.isBroken = false
+  expect(new Set(ran)).toEqual(new Set(['hwyl seen']))
+  // Your own rules still stop it.
+  decision = 'deny'
+  expect((await check(tell)).decision).toBe('deny')
+  decision = 'allow'
+  hooks.isSeen = true
+  expect((await check(tell)).decision).toBe('allow')
+  // Other commands do not wait for Hwyl.
+  ran.length = 0
+  hooks.isSeen = false
+  for (const command of ['git status', "hwyl reply 1-ab <<'EOF'\nI will tell you\nEOF", 'hwyl who', undefined]) expect((await check(command)).decision, String(command)).toBe('allow')
+  expect(ran).toEqual([])
 })
 
 test('a reload resumes polling and does not resend the message in flight', async ($, on) => {

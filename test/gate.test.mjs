@@ -129,6 +129,9 @@ async function strangerAt(t, port, answer = (request, response) => response.end(
   return { heard, port: server.address().port }
 }
 
+// The other names are files that are still being written.
+const messages = () => readdirSync(join(home, 'messages')).filter(name => name.endsWith('.json')).map(name => read(join(home, 'messages', name)))
+
 // A chat of each app joins from inside, as "hwyl join" does.
 async function joinBoth() {
   rmSync(home, { recursive: true, force: true })
@@ -192,8 +195,6 @@ for (const [tool, leftOf] of Object.entries(SENDERS)) test(`the hook sends a mes
     assert.deepEqual([ran.stdout, ran.status], [readFileSync(file, 'utf8'), Number(code)])
     return ran
   }
-  // The other names are files that are still being written.
-  const messages = () => readdirSync(join(home, 'messages')).filter(name => name.endsWith('.json')).map(name => read(join(home, 'messages', name)))
   const replied = await run(`hwyl reply ${id} <<'EOF'\nYes. "git push" and "hwyl tell" were not run, $HOME stays as written.\nEOF`)
   assert.deepEqual([replied.status, replied.stdout], [0, 'hwyl: Hwyl has your answer\n'])
   assert.deepEqual(messages().filter(({ replyTo }) => replyTo === id).map(({ from, text }) => [from, text]), [[me, 'Yes. "git push" and "hwyl tell" were not run, $HOME stays as written.']])
@@ -258,6 +259,27 @@ test('the hook stops waiting for another agent before the app gives up on it, an
   assert.equal(names('messages').length, 2)
 })
 
+test('after the yes in the app, a helper sends and waits as the chat that it works for', async () => {
+  const chat = await joinBoth()
+  write(join(home, 'members', 'claude-s1.json'), { id: 'claude-s1', tool: 'claude', session: 's1', joinedAt: 1, beat: Date.now() + 3_600_000, cwd: project })
+  write(join(home, 'seats', 'claude-s1.json'), { chat, since: 1 })
+  // What the engines of the two apps gave the commands of a helper. Only in Grok the hook has to add the chat.
+  const helpers = {
+    'antigravity-a-1': { ids: { ANTIGRAVITY_CONVERSATION_ID: 'helper', ANTIGRAVITY_ROOT_CONVERSATION_ID: 'a-1' }, leftOf: command => command },
+    'grok-g-1': { ids: { CURSOR_CONVERSATION_ID: 'helper' }, leftOf: async command => (await hook('grok', grokTool(command, { conversation_id: 'helper', parent_agent_id: 'g-1' })).said).updated_input.command },
+  }
+  for (const [me, { ids, leftOf }] of Object.entries(helpers)) {
+    const run = async command => spawnSync('/bin/sh', ['-c', `hwyl() { node '${CLI}' "$@"; }\n` + await leftOf(command)], { cwd: project, env: { ...env, ...ids }, encoding: 'utf8' })
+    for (const first of ['', 'cd . && ']) {
+      const told = await run(first + "hwyl tell --to claude --timeout 0 <<'EOF'\nPlease change it\nEOF")
+      assert.equal(told.status, 2, told.stderr)
+      const { id } = messages().findLast(({ from, to }) => from === me && to[0] === 'claude-s1')
+      await start([CLI, 'reply', id], 'It is changed', { HWYL_ME: 'claude:s1' }).closed
+      assert.equal((await run(first + 'hwyl wait --timeout 0')).stdout, 'It is changed\n')
+    }
+  }
+})
+
 // The other agent does not work in the sandbox of the app, and nobody would see what it does.
 test('while no browser shows the page the app asks before a chat gives work to another agent, and until then nothing is sent', async t => {
   const chat = await joinBoth()
@@ -275,7 +297,12 @@ test('while no browser shows the page the app asks before a chat gives work to a
     const { reason: again, ...typed } = await hook('antigravity', agy('send_command_input', { CommandId: 'x', Input: message })).said
     assert.deepEqual(typed, { decision: 'force_ask' })
     const helper = { conversation_id: 'helper', parent_agent_id: 'g-1' }
-    assert.deepEqual(await hook('grok', grokTool(message, helper)).said, {})
+    assert.deepEqual(await hook('grok', grokTool(message)).said, {})
+    const { updated_input: { command: named } } = await hook('grok', grokTool(message, helper)).said
+    // Any other name would stay in the helper's shell, and then a script of it could send without a question.
+    assert.equal(named, 'export CURSOR_CONVERSATION_ID=g-1; ' + message)
+    // The model sees that, and can send it again as it is.
+    assert.deepEqual(await hook('grok', grokTool(named, helper)).said, { updated_input: { command: named } })
     const { user_message: why, ...asked } = await hook('grok', grokShell(message, { ...helper, sandbox: false })).said
     assert.equal(asked.permission, 'ask')
     const { reason: third, ...inOther } = await hook('antigravity', agyShell(other)).said
@@ -286,10 +313,18 @@ test('while no browser shows the page the app asks before a chat gives work to a
     const boxed = await hook('grok', grokShell(message, { ...helper, sandbox: true })).said
     assert.equal(boxed.permission, 'deny')
     assert.match(boxed.user_message, /^No browser shows Hwyl's page.*required_permissions: \["all"\]/)
+    // The words of a message are no command, also with the name of the chat before it.
+    const pushing = named.replace('Please change it', 'Please run git push')
+    assert.deepEqual(await hook('grok', grokShell(pushing, { ...helper, sandbox: true })).said, boxed)
+    assert.deepEqual(await hook('grok', grokShell(pushing, { ...helper, sandbox: false })).said, { ...asked, user_message: why })
     // The sandbox of a chat in the home folder can write to Hwyl's folder too.
     assert.deepEqual(await hook('grok', grokShell(other, { ...helper, sandbox: true })).said, boxed)
-    // A helper whose chat Hwyl cannot find out, and a call that does not say whether it is in the sandbox.
-    assert.deepEqual(await hook('grok', grokShell(message, { conversation_id: 'lost', parent_agent_id: 'unknown' })).said, { ...asked, user_message: why })
+    // A call that does not say whether it is in the sandbox.
+    assert.deepEqual(await hook('grok', grokShell(message, helper)).said, { ...asked, user_message: why })
+    // A helper whose chat Hwyl cannot find out. Its message could not go after a yes.
+    const lost = await hook('grok', grokShell(message, { conversation_id: 'lost', parent_agent_id: 'unknown' })).said
+    assert.equal(lost.permission, 'deny')
+    assert.match(lost.user_message, /^Hwyl cannot tell which chat this helper works for.* Let the chat itself send it$/)
     assert.equal(existsSync(join(home, 'messages')), false)
     // A chat that is not in Hwyl goes on as the app has it.
     assert.deepEqual(await hook('antigravity', agyShell(message, {}, 'other')).said, {})
@@ -402,6 +437,8 @@ test('other tools that type a command, a tool with a name of its own and a subag
     ['grok', grokMcp('send', LONG, { mcp_server_name: undefined }), LONG, 'Grok wants to use node server.mjs/send'],
     ['antigravity', agyShell('git push', {}, 'helper', 'a-1'), 'git push', 'Antigravity wants to run a command'],
     ['grok', grokShell('git push', { conversation_id: 'helper', parent_agent_id: 'g-1' }), 'git push', 'Grok wants to run a command'],
+    // Only before a message to Hwyl the name of a chat is Hwyl's own.
+    ['grok', grokShell('export CURSOR_CONVERSATION_ID=g-1; git push'), 'export CURSOR_CONVERSATION_ID=g-1; git push', 'Grok wants to run a command'],
     ['grok', grokShell('git push', { cwd: project, workspace_roots: [project, '/second'] }), 'git push', 'Grok wants to run a command'],
     ['grok', grokShell('git push', { cwd: '/second', workspace_roots: [project, '/second'] }), 'git push', 'Grok wants to run a command in /second'],
   ]

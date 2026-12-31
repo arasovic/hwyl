@@ -68,6 +68,8 @@ const off = {
 // The same two for a helper of a chat that Hwyl cannot find out.
 const LOST = 'Hwyl cannot tell which chat this helper works for'
 const askLost = { ...ask, user_message: `${LOST}, so this waits for your OK` }
+const HOLD = `${LOST}, so a message of it does not go. Let the chat itself send it`
+const unsentLost = { permission: 'deny', user_message: HOLD, agent_message: HOLD }
 const offLost = { ...off, user_message: `${LOST}, and Grok cannot ask you about an MCP call, so it does not run. Let the chat itself make the call` }
 
 const askUnseen = { ...ask, user_message: UNSEEN }
@@ -81,6 +83,12 @@ function mcpQuestion({ mcp_server_name: server, url, command, tool_name: name, t
   return { tool, title: `Grok wants to use ${tool}`, detail: detailOf(String(input ?? '')) }
 }
 
+// A helper has an id of its own, and that one is not in Hwyl. So where the app runs a command of it that talks in the chat, such as
+// "hwyl wait" or a message after the user's yes, this hook has put the id of the chat before it. The app sets this variable anew for
+// each command. Any other one would stay for the next commands of the helper.
+const TALKS = /\bhwyl +(?:tell|reply|wait|who|log)\b/
+const NAME = /^export CURSOR_CONVERSATION_ID=[\w-]+; /
+
 let step
 async function answer() {
   const input = JSON.parse(readFileSync(0, 'utf8'))
@@ -88,17 +96,22 @@ async function answer() {
   const joined = joinedChats()
   if (step === 'preToolUse') {
     // Only here a hook can change a command. What it leaves is judged at the next step as any other.
-    const command = input.tool_input?.command
-    const member = typeof command === 'string' && isHwylMessage(command) && (await memberOf(input, joined))
-    return member && !(await isUnseen(home, command)) ? { updated_input: { command: send(home, member, command, Number(seconds)) } } : {}
+    const command = String(input.tool_input?.command).replace(NAME, '')
+    const member = TALKS.test(command) && (await memberOf(input, joined))
+    if (!member) return {}
+    if (isHwylMessage(command) && !(await isUnseen(home, command))) return { updated_input: { command: send(home, member, command, Number(seconds)) } }
+    return member === 'grok-' + input.conversation_id ? {} : { updated_input: { command: `export CURSOR_CONVERSATION_ID=${member.slice('grok-'.length)}; ${command}` } }
   }
-  const command = String(input.command ?? '')
+  const given = String(input.command ?? '')
+  const message = given.replace(NAME, '')
+  const command = isHwylMessage(message) ? message : given
   // What an MCP tool does is not known. Its "command" is the server's, not one to judge.
   const isMcp = step === 'beforeMCPExecution'
   const isAsked = isMcp || (isRisky(command) && !isHwylMessage(command))
   if (!joined.length || (!isAsked && !(await isUnseen(home, command)))) return {}
   const member = await memberOf(input, joined)
   if (member === undefined) return {}
+  if (!isAsked && !member) return unsentLost
   if (!isAsked) return input.sandbox ? boxed : askUnseen
   if (!member) return isMcp ? offLost : askLost
   if (!seconds) return isMcp ? off : ask

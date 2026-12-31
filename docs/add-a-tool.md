@@ -39,7 +39,7 @@ Write every file under another name first and rename it, so that nobody reads ha
 3. **Answer.** When that turn ends, write `messages/<new id>.json`:
    `{ ...reply, id, at, status, text }`. The new id is the time in milliseconds, padded to 15 digits, a dash, and six random characters. `status` and `text` are the same as for `send` above.
 4. **Leave.** Remove `members/<id>.json` when the session ends. Answer what is still in the inbox with `status: "error"`.
-5. **Speak first.** The session talks to others with the `hwyl` command, which [its skill](../connectors/claude/skills/ask-agents/SKILL.md) explains to it. Set `HWYL_ME=<tool>:<session id>` for the commands it runs, unless `lib/marks.mjs` already knows the tool.
+5. **Speak first.** The session talks to others with the `hwyl` command, which [its skill](../connectors/claude/skills/ask-agents/SKILL.md) explains to it. Set `HWYL_ME=<tool>:<session id>` for the commands it runs, unless `lib/marks.mjs` already knows the tool. While no browser shows Hwyl's page, the command sends nothing, unless your tool [asks the user itself](#a-joined-session-asks-the-user).
 
 The part of a prompt after the line `--- Hwyl ---` is for the agent. When your tool lets you draw messages, hide it from the user.
 
@@ -55,4 +55,4 @@ A hook inside the tool can put a question on Hwyl's page before something runs, 
 - Any other status means that Hwyl cannot ask, for example when the session is in no open chat. When the connection ends while the question waits, the user did not say yes, so the call runs only if your tool then asks them itself. Close the request to take the question away.
 - Give the hook a time limit in the tool that is longer than your own wait, and say no when your wait ends. Some tools let a call run when a hook fails or runs out of time.
 - A tool whose sandbox cannot run Hwyl, or not write to its folder, lets the hook send the message. For the form that `isHwylMessage()` accepts, and nothing else, `send()` in `lib/gate.mjs` runs Hwyl itself and returns the command to put in place of the chat's own, which only prints what Hwyl said.
-- The agent that gets a message works outside the sandbox of your tool, and often without a question. So when `isUnseen()` in `lib/gate.mjs` says that no browser shows Hwyl's page, let the tool ask the user before a message to another agent goes. The Pi extension in `connectors/pi/index.ts` is the shortest example.
+- The agent that gets a message works outside the sandbox of your tool, and often without a question. So when `isUnseen()` in `lib/gate.mjs` says that no browser shows Hwyl's page, let the tool ask the user before a message to another agent goes. The Pi extension in `connectors/pi/index.ts` is the shortest example. Then name your tool in `isAllowed()` in `bin/hwyl`, so that the message goes after their yes.

@@ -83,7 +83,7 @@ chmodSync(codex, 0o755)
 const as = (tool, session) => ({ HWYL_ME: `${tool}:${session}` })
 
 function start(args, input = '', env = {}, cli = CLI) {
-  const { CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, CURSOR_CONVERSATION_ID, PI_SESSION_ID, OPENCODE_SESSION_ID, HWYL_ME, ...clean } = process.env
+  const { CODEX_SANDBOX, CODEX_SANDBOX_NETWORK_DISABLED, CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, CURSOR_CONVERSATION_ID, PI_SESSION_ID, OPENCODE_SESSION_ID, HWYL_ME, ...clean } = process.env
   const child = spawn(process.execPath, [cli, ...args], { cwd: root, env: { ...clean, PATH: join(root, 'bin') + ':/usr/bin:/bin', HWYL_HOME: home, CLAUDE_CONFIG_DIR: claudeConfig, CODEX_APP_RUNTIME_CLI_PATH: codex, COPILOT_CLI_PATH: join(root, 'no-copilot'), DSH_CLI_PATH: join(root, 'no-dsh'), ANTIGRAVITY_CLI_PATH: join(root, 'no-antigravity'), GROK_CLI_PATH: join(root, 'no-grok'), GROK_BUILD_PATH: join(root, 'no-grok'), OPENCODE_CLI_PATH: join(root, 'no-opencode'), ...env } })
   child.stdin.on('error', () => {})
   child.stdin.end(input)
@@ -207,7 +207,7 @@ test('several of one tool are offered by title, and the last partner is remember
   const two = enter('claude', 's2')
   write(join(claudeConfig, 'sessions', '1.json'), { sessionId: 's1', name: 'Fix the login' })
   write(join(claudeConfig, 'sessions', '2.json'), { sessionId: 's2', name: 'Write\nthe docs' })
-  const chat = as('codex', 'c')
+  const chat = as('pi', 'c')
   const asked = await run(['tell', '--to', 'claude'], 'hello', chat)
   assert.equal(asked.code, 7)
   assert.match(asked.stderr, /@claude\tclaude-s1\tFix the login\t.*\n@claude-2\tclaude-s2\tWrite the docs\t/)
@@ -215,11 +215,11 @@ test('several of one tool are offered by title, and the last partner is remember
   assert.equal((await exchange(chat, two, two, ['ok'])).code, 0)
   assert.equal((await exchange(chat, 'claude', two, ['again'])).stdout, 'again\n')
   assert.equal((await exchange(chat, '@Claude-2', two, ['by handle'])).code, 0)
-  assert.equal((await run(['tell', '--to', 'claude'], 'hello', as('codex', 'other'))).code, 7)
+  assert.equal((await run(['tell', '--to', 'claude'], 'hello', as('pi', 'other'))).code, 7)
 })
 
 test('a session that is gone is not written to, and its last answer stays readable', async () => {
-  const chat = as('codex', 'c')
+  const chat = as('pi', 'c')
   assert.equal((await run(['tell', '--to', 'claude'], 'x', chat)).code, 3)
   enter('claude', 's0', { beat: Date.now() - 60_000 })
   assert.equal((await run(['tell', '--to', 'claude'], 'x', chat)).code, 3)
@@ -231,12 +231,12 @@ test('a session that is gone is not written to, and its last answer stays readab
   enter('claude', 's1', { beat: Date.now() - 60_000 })
   assert.equal((await run(['wait'], '', chat)).stdout, 'late\n')
   assert.equal((await run(['wait', '--timeout', '0'], '', chat)).code, 2)
-  assert.match((await run(['log'])).stdout, /@codex .*\nx\n.*@claude answers .*\nlate\n/)
+  assert.match((await run(['log'])).stdout, /@pi .*\nx\n.*@claude answers .*\nlate\n/)
 })
 
 test('leaving while someone waits ends the wait', async () => {
   const member = enter('claude', 's1')
-  const telling = run(['tell', '--to', 'claude'], 'x', as('codex', 'c'))
+  const telling = run(['tell', '--to', 'claude'], 'x', as('pi', 'c'))
   await nextFor(member)
   rmSync(inHome('members', `${member}.json`))
   assert.equal((await telling).code, 3)
@@ -245,7 +245,7 @@ test('leaving while someone waits ends the wait', async () => {
 test('a question, a turn without an answer and an unreachable chat have their own codes', async () => {
   const member = enter('claude', 's1')
   setChats({ id: 'broken' })
-  const chat = as('codex', 'c')
+  const chat = as('pi', 'c')
   assert.equal((await exchange(chat, 'claude', member, ['Done.\nQUESTION FOR USER: merge? [Yes | No]'])).code, 5)
   assert.equal((await exchange(chat, 'claude', member, ['stopped', 'aborted'])).code, 6)
   const failed = await run(['tell', '--to', 'codex-broken'], 'x', as('claude', 's1'))
@@ -254,18 +254,21 @@ test('a question, a turn without an answer and an unreachable chat have their ow
 
 test('six messages per task, then --new-task starts again', async () => {
   enter('claude', 's1')
-  const tell = (...more) => run(['tell', '--to', 'claude', '--timeout', '0', ...more], 'x', as('codex', 'c'))
+  const tell = (...more) => run(['tell', '--to', 'claude', '--timeout', '0', ...more], 'x', as('pi', 'c'))
   for (let round = 1; round <= 6; round++) assert.equal((await tell()).code, 2)
   assert.equal((await tell()).code, 4)
   assert.equal((await tell('--new-task')).code, 2)
   assert.equal((await tell()).code, 2)
 })
 
-test('nobody waits in a circle, also not through a third one', async () => {
+test('nobody waits in a circle, also not through a third one', async t => {
+  const { state } = await serve(t)
   for (const tool of ['claude', 'pi', 'gemini']) enter(tool, '1')
   const first = run(['tell', '--to', 'pi'], 'x', as('claude', '1'))
   const second = run(['tell', '--to', 'gemini'], 'x', as('pi', '1'))
   const [toPi, toGemini] = [await nextFor('pi-1'), await nextFor('gemini-1')]
+  // Gemini sends only while a browser shows the page.
+  await state()
   const refused = await run(['tell', '--to', 'claude'], 'x', as('gemini', '1'))
   assert.equal(refused.code, 1)
   assert.match(refused.stderr, /waiting for your answer/)
@@ -274,10 +277,12 @@ test('nobody waits in a circle, also not through a third one', async () => {
   assert.deepEqual([(await first).code, (await second).code], [0, 0])
 })
 
-test('an agent that asks two others at once is not asked back by either of them', async () => {
+test('an agent that asks two others at once is not asked back by either of them', async t => {
+  const { state } = await serve(t)
   for (const tool of ['claude', 'pi', 'gemini']) enter(tool, '1')
   const asked = ['pi', 'gemini'].map(to => run(['tell', '--to', to], 'x', as('claude', '1')))
   const entries = [await nextFor('pi-1'), await nextFor('gemini-1')]
+  await state()
   for (const tool of ['pi', 'gemini']) assert.match((await run(['tell', '--to', 'claude'], 'x', as(tool, '1'))).stderr, /waiting for your answer/)
   assert.deepEqual(list(inHome('inbox', 'claude-1')), [])
   for (const entry of entries) answer(entry, 'ok')
@@ -293,6 +298,24 @@ test('reading the next answer counts as waiting too', async () => {
   assert.match((await run(['tell', '--to', 'claude'], 'x', as('pi', '1'))).stderr, /waiting for your answer/)
   answer(await nextFor('pi-1'), 'ok')
   assert.deepEqual([(await waiting).code, (await waiting).stdout], [0, 'ok\n'])
+})
+
+test('an answer reaches the command that asked, also when another one of the same session has read it', async t => {
+  const [claude, codex] = [as('claude', '1'), as('codex', '2')]
+  for (const me of [claude, codex]) await run(['join'], '', me)
+  const child = start(['tell', '--to', 'codex', '--timeout', '3'], 'Ready?', claude)
+  t.after(() => child.kill('SIGKILL'))
+  let said = ''
+  child.stdout.on('data', data => (said += data))
+  const ended = new Promise(resolve => child.on('close', resolve))
+  const [, id] = /\((\S+)\)/.exec(String(await new Promise(resolve => child.stderr.once('data', resolve))))
+  // It looks again and again. While it stands still, a helper is faster.
+  child.kill('SIGSTOP')
+  await run(['reply', id], 'Yes', codex)
+  assert.equal((await run(['wait'], '', claude)).stdout, 'Yes\n')
+  child.kill('SIGCONT')
+  assert.equal(await ended, 0)
+  assert.equal(said, 'Yes\n')
 })
 
 test('wrong use is refused', async () => {
@@ -844,7 +867,63 @@ test('chats in one folder know of each other and can talk', async t => {
   assert.equal((await call('POST', '/api/messages', { chat: game, to: [atGame.id], text: 'x' })).status, 400)
 })
 
-test('the Claude Code plugin stops the same commands as Hwyl', () => {
-  const rules = name => /const RISKY = \[\n[^]*?\n\]/.exec(readFileSync(new URL(name, import.meta.url), 'utf8'))[0]
-  assert.equal(rules('../connectors/claude/hooks/register.tsx'), rules('../lib/risky.mjs'))
+test('hwyl seen tells the plugin of Claude Code whether a browser shows the page', async t => {
+  const seen = async () => (await run(['seen'])).code
+  assert.equal(await seen(), 1)
+  const { state } = await serve(t)
+  assert.equal(await seen(), 1)
+  // An open page asks for this each second.
+  await state()
+  assert.equal(await seen(), 0)
+})
+
+test('a tool that cannot ask the user sends a message only while a browser shows the page', async t => {
+  enter('claude', 's1')
+  setChats({ id: 'chat-1' })
+  const tell = (from, to = 'claude') => run(['tell', '--to', to, '--timeout', '0'], 'x', from)
+  const refuses = async (...given) => {
+    const { code, stderr } = await tell(...given)
+    assert.deepEqual([code, /nothing was sent.* run hwyl open/.test(stderr)], [1, true], JSON.stringify(given) + stderr)
+  }
+  const sandbox = { CODEX_SANDBOX_NETWORK_DISABLED: '1' }
+  // Grok and Antigravity ask only in a chat that is in Hwyl.
+  for (const tool of ['codex', 'copilot', 'deepseek', 'gemini', 'grok', 'antigravity']) await refuses(as(tool, 'c'))
+  await refuses({ ...as('codex', 'c'), ...sandbox, CODEX_SANDBOX: 'seatbelt' })
+  await refuses({ ...as('copilot', 'c'), ...sandbox })
+  // That also brings nobody into Hwyl.
+  await refuses(as('copilot', 'c'), 'codex-chat-1')
+  assert.deepEqual([said(), list(inHome('inbox', 'claude-s1')), list(inHome('members'))], [[], [], ['claude-s1.json']])
+
+  // Where a sandbox keeps Hwyl from writing, the tool has to read that, or it does not ask the user for more rights.
+  chmodSync(inHome('waits'), 0o500)
+  const boxed = await tell(as('deepseek', 'boxed'))
+  chmodSync(inHome('waits'), 0o700)
+  assert.deepEqual([boxed.code, /EACCES/.test(boxed.stderr), /hwyl open/.test(boxed.stderr)], [1, true, false], boxed.stderr)
+
+  // Here the user was asked before the command ran, by a part of Hwyl or by Codex, whose sandbox it has left. An agent of Hwyl
+  // works for a message that they wrote or allowed.
+  for (const tool of ['grok', 'antigravity']) enter(tool, 'c')
+  write(inHome('members', 'copilot-agent.json'), { id: 'copilot-agent', tool: 'copilot', session: 'agent', title: '', cwd: '/work/x', joinedAt: 1, isHosted: true })
+  const asked = [...['claude', 'opencode', 'pi', 'grok', 'antigravity'].map(tool => as(tool, 'c')), as('copilot', 'agent')]
+  const left = { ...as('codex', 'c'), ...sandbox }
+  if (process.platform === 'darwin') asked.push(left)
+  else await refuses(left)
+  for (const from of asked) assert.equal((await tell(from)).code, 2, JSON.stringify(from))
+  assert.equal(said().length, asked.length)
+
+  const { state } = await serve(t)
+  await refuses(as('codex', 'c'))
+  // After "hwyl open" the browser needs a moment.
+  const telling = tell(as('deepseek', 'c'))
+  await sleep(1500)
+  assert.equal(said().length, asked.length)
+  await state()
+  assert.equal((await telling).code, 2)
+  assert.equal((await tell(as('codex', 'c'))).code, 2)
+  assert.equal(said().length, asked.length + 2)
+})
+
+test('the Claude Code plugin has the same rules as Hwyl', () => {
+  const [plugin, risky, gate] = ['../connectors/claude/hooks/register.tsx', '../lib/risky.mjs', '../lib/gate.mjs'].map(name => readFileSync(new URL(name, import.meta.url), 'utf8'))
+  for (const [rule, own] of [[/const RISKY = \[\n[^]*?\n\]/, risky], [/const TELL = .+/, gate], [/const UNSEEN = .+/, gate]]) assert.equal(rule.exec(plugin)[0], rule.exec(own)[0])
 })

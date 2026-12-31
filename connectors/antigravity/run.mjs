@@ -47,7 +47,7 @@ const SANDBOX_NOTE = '- Your sandbox does not let the hwyl command run. Run each
 // A hwyl command that talks in the chat, alone, with a message that the shell takes as it is.
 const HWYL = /^hwyl (?:tell|wait|who|log)(?: +[\w@.-]+)*(?: *<< *'(\w+)')?$/
 // What else a session of Antigravity around Hwyl leaves behind.
-const PARENT_MARKS = /^(ANTIGRAVITY_(AGENT|TRAJECTORY_ID|ROOT_CONVERSATION_ID|AGENTAPI_EXE|APP_DATA_DIR|CSRF_TOKEN|LS_ADDRESS|LS_VERSION|SOURCE_METADATA)|AGY_\w+)$/
+const PARENT_MARKS = /^(ANTIGRAVITY_(AGENT|TRAJECTORY_ID|AGENTAPI_EXE|APP_DATA_DIR|CSRF_TOKEN|LS_ADDRESS|LS_VERSION|SOURCE_METADATA)|AGY_\w+)$/
 const ENDED = new Set(['CORTEX_STEP_STATUS_DONE', 'CORTEX_STEP_STATUS_ERROR', 'CORTEX_STEP_STATUS_CANCELED'])
 const WAITING = 'CORTEX_STEP_STATUS_WAITING'
 const PROMPT = 'CORTEX_STEP_TYPE_USER_INPUT'

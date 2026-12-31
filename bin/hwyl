@@ -131,17 +131,31 @@ function show(me, message) {
   return room.QUESTION.test(message.text) ? EXIT.question : EXIT.reply
 }
 
+// The user sees on the page what the other agent does. While no browser shows it, they are asked before a message goes. In these
+// tools a part of Hwyl asks them, in Antigravity and Grok only for a chat that is in Hwyl. The others cannot be made to ask.
+async function isAllowed({ tool, id }) {
+  const member = room.findMember(id)
+  if (member?.isHosted || ['claude', 'opencode', 'pi'].includes(tool) || (member && ['antigravity', 'grok'].includes(tool))) return true
+  // Outside its sandbox: Codex has asked the user, or they let a rule or Codex answer for them. Only on a Mac it says so.
+  if (tool === 'codex' && process.platform === 'darwin' && process.env.CODEX_SANDBOX_NETWORK_DISABLED && !process.env.CODEX_SANDBOX) return true
+  // Inside a sandbox this fails, and then the tool asks the user for more rights. Some sandboxes keep the page out of reach too.
+  room.startWait(id, [])()
+  return (await import('../lib/gate.mjs')).isSeenSoon(room.home)
+}
+
 async function tell(options) {
   const me = whoAmI()
   if (!options.to) fail(EXIT.error, 'say who: --to <name>. See: hwyl who')
   const text = readMessage()
+  if (!(await isAllowed(me))) fail(EXIT.error, 'nothing was sent. ' + (await import('../lib/gate.mjs')).ASK_FIRST)
   const member = await findMember(me, options.to)
   if (!options['new-task'] && room.rounds(me.id) >= room.MAX_ROUNDS) fail(EXIT.limit, `limit of ${room.MAX_ROUNDS} messages reached for this task. Ask the user how to go on.`)
   if (member.isHosted) await (await import('../lib/server.mjs')).ensure()
   standBy(me, [member.id], chatOf(me) ?? member.chat)
   const message = await room.post({ from: me.id, chat: chatOf(me) ?? member.chat, to: [member], text, newTask: options['new-task'] })
   note(`told @${member.handle}${member.title ? ` "${member.title}"` : ''} in ${member.cwd} (${message.id})`)
-  return waitFor(me, member, unread => unread.find(({ replyTo }) => replyTo === message.id), options.timeout)
+  // Another command of this session, such as a "hwyl wait" of its helper, can have read the answer first.
+  return waitFor(me, member, () => room.history().find(({ replyTo, to }) => replyTo === message.id && to.includes(me.id)), options.timeout)
 }
 
 function reply(id) {
@@ -202,6 +216,8 @@ async function main() {
   const options = { ...values, timeout: Number(values.timeout) }
   if (!(options.timeout >= 0)) fail(EXIT.error, '--timeout takes a number of seconds')
   if (extra || (argument && !['reply', 'log', 'open'].includes(command))) fail(EXIT.error, USAGE)
+  // The plugin of Claude Code asks this before a message to another agent.
+  if (command === 'seen') return (await (await import('../lib/gate.mjs')).isSeen(room.home)) ? 0 : 1
   if (command === 'setup') return (await import('../lib/setup.mjs')).setup({ note, isRemoval: values.remove })
   room.placeNewcomers()
   if (command === 'tell') return tell(options)
