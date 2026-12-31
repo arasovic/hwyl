@@ -27,6 +27,11 @@ run({ cwd, session, isAside, title, model, effort, instructions, env, ask, onSes
 
 The website shows every tool in `lib/tools.mjs`. Add yours to `site/agents.js`, with a color in `site/theme.css`. `npm test` says what is missing.
 
+Two tests tell you whether it works:
+
+- `test/promises.mjs` has what Hwyl promises about every agent. Write a small stand-in for the tool in `test/<tool>-run.test.mjs` and give it to `keepsPromises()`. Add a test of your own only for what no other tool does.
+- `npm run test:real` tries the tool itself. Say in `test/real/tools.mjs` how it learns of the made-up model. Can the user bring an open session of it into Hwyl? Then say under `OPEN` in `test/real/real.test.mjs` how to open one.
+
 ## An open session joins
 
 A connector runs inside the tool, or next to it. It reads and writes files in `~/.hwyl` (or `$HWYL_HOME`). An id is `<tool>-<session id>`, with a lowercase tool name. This way needs no code in Hwyl.

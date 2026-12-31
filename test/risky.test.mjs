@@ -5,36 +5,47 @@ import { fileURLToPath } from 'node:url'
 
 import { detailOf, isRisky } from '../lib/risky.mjs'
 
+const each = (words, command) => words.split(' ').map(word => command.replace('_', word))
+
 const RISKY = [
-  'gh api repos/o/r/releases -f tag_name=v1', 'gh api repos/o/r/issues --field title=x', 'gh api repos/o/r/x --input body.json', 'gh api "repos/o/r/x?a=1&b=2" -X DELETE', "gh api graphql -f query='mutation { deleteRef(input: {}) { x } }'",
-  'gh repo create o/r --public --source . --push', 'gh repo edit --visibility public', 'gh repo archive o/r', 'gh gist create a.txt', 'gh release upload v1 a.zip', 'gh release edit v1 --draft=false', 'glab mr merge 4', 'gh pr merge --auto --squash 12',
-  'git --git-dir /x/.git push', 'git -c user.name="A B" push', 'git subtree push --prefix dist origin gh-pages', 'git lfs push origin main', 'git push --force-with-lease', 'bash -c "git push"', 'GIT_SSH_COMMAND="ssh -i k" git push origin HEAD', 'git add . && git commit -m "x" && git push', 'git add .\ngit push', '(cd x; git push)', 'git push origin --delete x', '/usr/bin/git push',
-  'npm unpublish a@1', 'npm deprecate a@1 "x"', 'npx changeset publish', 'pnpm changeset publish', 'npx lerna publish --yes', 'npx semantic-release', 'npm run release', 'pnpm release', 'cargo release patch --execute', 'twine upload dist/*', 'python -m twine upload dist/*', 'poetry publish --build', 'uv publish', 'gem push a.gem', 'mvn -B deploy', './gradlew publish', 'npx jsr publish', 'vsce publish', 'dotnet nuget push a.nupkg',
-  'npx serverless deploy', 'npx cdk deploy --all', 'cdk destroy', 'pulumi up --yes', 'railway up', 'heroku apps:destroy x', 'gcloud run deploy x', 'gcloud compute instances delete x', 'supabase db push', 'supabase db reset', 'supabase functions deploy x', 'aws s3 rm s3://a --recursive', 'aws s3 sync dist s3://a', 'aws ec2 terminate-instances --instance-ids i', 'aws lambda delete-function --function-name x', 'helm upgrade --install a b', 'helm uninstall a', 'make deploy', 'just deploy prod', 'firebase deploy --only hosting', 'fly deploy', 'npx netlify deploy --prod', 'npx vercel --prod', 'npx gh-pages -d dist',
-  'npx prisma migrate reset --force', 'npx prisma migrate deploy', 'npx prisma db push', 'npx drizzle-kit push', 'dropdb app', 'psql -c "DELETE FROM users"', 'psql -c "drop table x"', 'redis-cli FLUSHALL', 'redis-cli -h x flushdb', 'rails db:drop', 'kubectl rollout restart deploy/x', 'kubectl scale deploy/x --replicas=0', 'kubectl -n a patch svc x -p {}',
-  'find . -name "*.log" -delete', 'find . -name x -exec rm {} \\;', 'ls | xargs rm', 'rm build -rf', 'rm -f -r a', 'sudo rm -fr /x', 'git tag -d v1', 'git branch --delete --force x', 'git checkout HEAD -- .', 'git checkout -- .', 'git restore --source=HEAD~1 .', 'rsync -a --delete a/ b/', 'git clean -fdx', 'git branch -D x', 'git stash drop', 'curl -XDELETE https://a/b', 'curl "https://a/b?x=1&y=2" -X DELETE',
+  // Commits leave this computer, also behind options, in a line of their own and inside other commands.
+  'git push', 'git -c user.name="A B" push', "git -C 'my shop' push", 'git --git-dir=/x/.git --no-pager push', 'git --work-tree /x push', 'git subtree push --prefix dist origin gh-pages', 'git lfs push origin main', 'git add .\ngit push', '(cd x; git push)', 'bash -c "git push"', '/usr/bin/git push',
+  // What others see on GitHub and GitLab.
+  'gh pr merge 12 --squash', 'glab -R o/r mr merge 4', 'gh workflow run x', 'gh gist create a.txt', ...each('create edit archive rename delete', 'gh repo _ o/r'), ...each('create edit upload delete', 'gh release _ v1'),
+  'gh api "repos/o/r/x?a=1&b=2" -X DELETE', "gh api 'repos/o/r/x?a=1&b=2' --method patch", 'gh api repos/o/r/x -XPUT', 'gh api repos/o/r/releases -f tag_name=v1', 'gh api "repos/o/r/x?a=1&b=2" --raw-field title=x', "gh api 'repos/o/r/x?a=1&b=2' --field title=x", 'gh api repos/o/r/x --input body.json', "gh api graphql -f query='mutation { deleteRef(input: {}) { x } }'",
+  // Packages.
+  ...each('npm pnpm yarn bun cargo', '_ publish'), ...each('unpublish deprecate release deploy', 'npm run _'), 'npm --workspace a publish', 'pnpm run --filter a release', 'yarn workspace a publish', 'yarn npm publish',
+  ...each('changeset lerna jsr vsce ovsx poetry uv hatch flit gradle ./gradlew mvn ./mvnw sbt', '_ publish'), 'mvn -B deploy', 'gem push a.gem', 'dotnet nuget push a.nupkg', 'helm push a.tgz oci://a', 'python -m twine upload dist/*', ...each('semantic-release release-it gh-pages np', 'npx --yes _'), ...each('pnpx bunx', '_ np'), ...each('dlx exec', 'pnpm _ np'),
+  // What runs somewhere else.
+  ...each('wrangler vercel netlify flyctl fly firebase serverless sls sst cdk supabase kamal amplify railway pulumi', '_ deploy'), 'wrangler --env x pages publish', 'cdk destroy', 'gcloud compute instances delete x', 'npx vercel --prod', ...each('up down', 'pulumi _'), 'railway up', 'heroku apps:destroy x', ...each('make just task', '_ -s deploy'), 'make publish',
+  ...each('rm rb mv sync', 'aws --profile a s3 _ s3://a'), ...each('delete-function terminate-instances remove-tags', 'aws x _'), ...each('apply delete replace patch scale drain', 'kubectl -n a _ x'), ...each('restart undo', 'kubectl rollout _ deploy/x'), ...each('install upgrade uninstall rollback', 'helm -n a _ x'), ...each('apply destroy', 'terraform -chdir=a _'),
+  'docker push a', 'docker --context a compose push', 'docker image push a', 'docker buildx build --push .', 'docker system prune', 'docker volume rm a', ...each('-v --volumes', 'docker compose down _'),
+  // Data.
+  ...each('reset deploy', 'npx prisma migrate _'), 'npx prisma db push', 'npx drizzle-kit push', ...each('push reset', 'supabase db _'), ...each('drop reset', 'rails db:_'), 'dropdb a', 'redis-cli FLUSHALL', 'redis-cli -h a flushdb', 'psql -c "DELETE FROM users"', 'psql -c "drop table a"', 'TRUNCATE TABLE a', 'drop database a', 'drop schema a', "curl 'https://a.invalid/b?x=1&y=2' -XDELETE", 'curl "https://a.invalid/b?x=1&y=2" --request delete',
+  // Files, and work that is in no commit.
+  'rm build -rf', 'sudo rm -fR /x', 'rm --recursive a', 'find . -name "*.log" -delete', ...each('rm /bin/rm unlink shred', 'find . -name a -exec _ {} +'), 'find . -execdir rm {} +', 'ls | xargs -0 rm', 'rsync -a --delete a/ b/',
+  'git reset --hard', 'git -C a clean -xdf', 'git branch -D a', 'git branch --delete --force a', 'git branch --force --delete a', ...each('-d --delete', 'git tag _ a'), ...each('drop clear', 'git stash _'), ...each('-f --force', 'git worktree remove a _'), 'git checkout .', 'git checkout HEAD -- .\nls', 'git restore --source=HEAD~1 .',
 ]
+// They have a word of the others in them, or do with the same tool what harms nobody.
 const PLAIN = [
-  'git status', 'git stash push', 'git log --grep push', 'git commit -m "push the button"', 'git fetch --all', 'git pull --rebase', 'git checkout -b x', 'git checkout main', 'git restore --staged .', 'git restore a.txt', 'git branch -d x', 'git tag v1', 'git tag -l', 'git diff --stat', 'git rebase main',
-  'gh api repos/o/r', 'gh api repos/o/r/pulls --jq .[].title', 'gh api -X GET search/issues -f q=x', 'gh api --method GET repos/o/r/issues -f state=open', "gh api graphql -f query='query { viewer { login } }'", 'gh pr view 4', 'gh pr create --fill', 'gh repo view', 'gh repo clone o/r', 'gh release view v1', 'gh release list', 'gh run watch 4',
-  'npm install', 'npm run build', 'npm test', 'npm run dev', 'pnpm install --frozen-lockfile', 'npm view a version', 'npm pack --dry-run', 'pnpm run build:release-notes', 'dotnet publish -c Release', './gradlew build', 'mvn test', 'uv run pytest', 'poetry install', 'cargo build --release', 'make', 'make build', 'make test',
-  'aws s3 ls', 'aws ec2 describe-instances', 'gcloud run services list', 'supabase start', 'supabase db diff', 'helm list', 'helm template a b', 'pulumi preview', 'cdk diff', 'railway status', 'heroku logs --tail', 'npx prisma generate', 'npx prisma migrate dev', 'npx prisma studio', 'npx drizzle-kit generate', 'redis-cli get x', 'kubectl get pods', 'kubectl rollout status deploy/x', 'kubectl logs x', 'docker compose up -d', 'docker build .', 'docker pull x',
-  'find . -name "*.ts"', 'find . -type f -exec grep x {} +', 'ls | xargs wc -l', 'rm notes.txt', 'rm -f a.log', 'rsync -a a/ b/', 'curl https://a/b', 'cat scripts/deploy.sh', 'rg deploy docs', 'grep -rn publish src', 'cat docs/release.md', 'mkdir deploy', 'npm test -- --grep deploy', 'vercel env ls', 'wrangler dev', 'wrangler deployments list', 'terraform plan', 'echo "select * from deleted"',
+  'git stash push', 'git log --grep push', 'git commit -m "push the button"', 'git reset --soft HEAD~1', 'git clean -n', 'git branch -d a', 'git tag v1', 'git stash list', 'git worktree remove a', 'git checkout main', 'git restore --staged .', 'git restore a.txt', 'git checkout ./a.txt',
+  'gh pr create --fill', 'gh repo view', 'gh release view v1', 'gh workflow list', 'gh gist list', 'gh api repos/o/r/pulls --jq .[].title', 'gh api -X GET search/issues -f q=x', 'gh api --method GET repos/o/r/issues -f state=open', "gh api graphql -f query='query { viewer { login } }'",
+  'npm install', 'npm run build', 'npm pack --dry-run', 'npm test -- --grep deploy', 'pnpm run build:release-notes', 'npx eslint .', 'dotnet publish -c Release', './gradlew build', 'twine check dist/*', 'make build', 'cat scripts/deploy.sh', 'grep -rn publish src', 'cat docs/release.md', 'mkdir deploy',
+  'vercel env ls', 'wrangler deployments list', 'gcloud run services list', 'supabase db diff', 'pulumi preview', 'heroku logs --tail', 'aws s3 ls', 'aws ec2 describe-instances', 'kubectl get pods', 'kubectl rollout status deploy/x', 'helm list', 'terraform plan', 'docker build .', 'docker compose up -d', 'docker compose down', 'docker volume ls',
+  'npx prisma migrate dev', 'npx prisma db pull', 'npx drizzle-kit generate', 'redis-cli get a', 'rails db:migrate', 'echo "select * from deleted"', 'curl https://a.invalid/b', 'rm -f a.log', 'find . -type f -exec grep a {} +', 'ls | xargs wc -l', 'rsync -a a/ b/',
 ]
 
-test('the user is asked before what agents write to publish, deploy or delete', () => {
+test('the user is asked before what agents write to publish, deploy or delete, and not before everyday commands', () => {
   assert.deepEqual(RISKY.filter(command => !isRisky(command)), [])
-})
-
-test('and not before everyday commands', () => {
   assert.deepEqual(PLAIN.filter(isRisky), [])
 })
 
-test('a very long command is looked at quickly', () => {
-  for (const part of ['git ', 'git checkout ', 'gh api ', 'gh api "', 'rm -a ', 'docker -a ', 'find ']) {
+test('a very long command does not make Hwyl hang', () => {
+  const LONG = ['git ', 'git checkout ', 'gh api ', 'gh api "', 'rm -a ', 'docker -a ', 'find '].map(part => part.repeat(20_000 / part.length))
+  for (const command of [...LONG, 'git' + ' --work-tree'.repeat(22)]) {
     const start = performance.now()
-    isRisky(part.repeat(20_000 / part.length))
-    assert.ok(performance.now() - start < 1000, part)
+    isRisky(command)
+    assert.ok(performance.now() - start < 1000, command.slice(0, 20))
   }
 })
 

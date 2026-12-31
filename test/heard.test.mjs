@@ -21,8 +21,13 @@ function play(seed) {
   }
   const chat = room.createChat({ cwd: home, title: 'Chat ' + seed })
   const known = new Map()
+  const taken = new Map()
   const busy = new Map()
-  const enter = (tool, isHosted) => known.set(room.addMember({ tool, session: 's' + seed, chat: chat.id, cwd: home, isHosted, beat: now * 2 }).id, new Set())
+  function enter(tool, isHosted) {
+    const { id } = room.addMember({ tool, session: 's' + seed, chat: chat.id, cwd: home, isHosted, beat: now * 2 })
+    known.set(id, new Set())
+    taken.set(id, new Set())
+  }
   enter('claude', true)
   enter('codex', true)
   let count = 0
@@ -48,9 +53,10 @@ function play(seed) {
     const read = new Set(wordsIn(prompt))
     const missing = said().filter(message => message.id <= (seen ?? entry.id) && message.from !== id && !isOnItsOwn(message)).flatMap(({ text }) => wordsIn(text)).filter(text => !mine.has(text) && !read.has(text))
     const left = Number(/\((\d+) earlier left out/.exec(prompt)?.[1] ?? 0)
-    if (missing.length > left) lost.push([seed, count, id, missing, left])
+    const twice = [...read].filter(text => taken.get(id).has(text))
+    if (missing.length > left || twice.length) lost.push({ seed, count, id, missing, left, twice })
     for (const text of [...read, ...missing]) mine.add(text)
-    busy.set(id, { entry, seen })
+    busy.set(id, { entry, seen, read })
   }
 
   function end() {
@@ -58,9 +64,16 @@ function play(seed) {
     if (!id) return
     busy.delete(id)
     const text = random(6) === 0 ? 'PASS' : word()
-    room.finishEntry(id, turn.entry, { status: random(8) === 0 ? 'error' : 'answer', text }, turn.seen)
+    const status = random(8) === 0 ? 'error' : 'answer'
+    room.finishEntry(id, turn.entry, { status, text }, turn.seen)
     known.get(id).add(text)
-    known.get(turn.entry.reply.to[0])?.add(text)
+    // A turn that failed may not have read its prompt, and what a session of the user gets was written before it read the last one.
+    if (status === 'answer' && room.findMember(id).isHosted) for (const words of turn.read) taken.get(id).add(words)
+    // Who asked takes the answer while it works, as "hwyl tell" does, or it has stopped waiting.
+    const [asker] = turn.entry.reply.to
+    if (!busy.has(asker) || random(3) === 0) return
+    for (const words of [known, taken]) words.get(asker).add(text)
+    room.markRead(asker, turn.entry.answer)
   }
 
   async function say(from, to) {
@@ -77,7 +90,7 @@ function play(seed) {
       const all = members()
       if (act < 3) await say(room.USER, random(3) ? [all[random(all.length)]] : all)
       else if (act < 6) begin()
-      else if (act < 9) end()
+      else if (act < 8) end()
       else {
         const [asker] = busy.keys()
         const others = all.filter(({ id }) => id !== asker)
@@ -88,6 +101,6 @@ function play(seed) {
   }
 }
 
-test('no agent misses what was said, or it is told that something is left out', async () => {
-  for (let seed = 1; seed <= 10; seed++) assert.deepEqual(await play(seed)(), [])
+test('no agent misses what was said, or it is told that something is left out, and none hears an answer twice', async () => {
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 68]) assert.deepEqual(await play(seed)(), [])
 })

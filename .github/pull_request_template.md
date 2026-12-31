@@ -4,7 +4,7 @@
 
 ## How you checked it
 
-<!-- For a fix, name the test that fails without it. For the page, add a picture in light and in dark. -->
+<!-- For a fix, say how you saw the fault, and which test has the new line. For the page, add a picture in light and in dark. -->
 
 
 

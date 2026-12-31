@@ -1,255 +1,223 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import http2 from 'node:http2'
-import { basename, dirname, join } from 'node:path'
-import { after, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { after, afterEach, test } from 'node:test'
 
-import { nodeOf } from '../lib/gate.mjs'
+import { run } from '../connectors/grok/run.mjs'
+import { DIES, keepsPromises } from './promises.mjs'
 
-// The Grok Build app is not started: a fake of its agent host listens where the real one does. A short path, because the
-// name of a socket has little room.
-const root = mkdtempSync('/tmp/hwyl-grok-')
-process.env.HOME = join(root, 'home')
-process.env.HWYL_HOME = join(root, 'hwyl')
-process.env.GROK_HOME = join(root, 'grok')
-process.env.GROK_BUILD_PATH = join(root, 'grok-build')
-// The app starts hooks with it.
-process.env.SHELL = '/bin/sh'
-writeFileSync(process.env.GROK_BUILD_PATH, '#!/bin/sh\n', { mode: 0o755 })
+// Stands for "grok agent stdio", see promises.mjs. The hook of Hwyl comes first. What that lets pass would run when the settings of
+// the user allow everything, so a "no" that comes only after it is "too late".
+const STAND_IN = String.raw`#!/usr/bin/env node
+const { appendFileSync, readdirSync, readFileSync } = require('node:fs')
+const { join } = require('node:path')
+const { spawnSync } = require('node:child_process')
+const args = process.argv.slice(2)
+const { GROK_HOME, GROK_AUTH_PATH, GROK_AUTO_WAKE, LISTED } = process.env
+const hooks = join(args[args.indexOf('--plugin-dir') + 1], 'hooks')
+const [hook] = JSON.parse(readFileSync(join(hooks, 'hooks.json'))).hooks.PreToolUse[0].hooks
+const push = ['run_terminal_command', { command: 'git push' }]
+const waiting = new Map(), ran = [], running = new Set()
+let session = String(process.pid), saved, cwd, turn, own, report, isLoaded, isSignedIn, lastId = 0
 
-const { gate, push, sessions } = await import('../connectors/grok/grok.mjs')
-const GATE = fileURLToPath(new URL('../connectors/grok/joined.mjs', import.meta.url))
-const CLI = fileURLToPath(new URL('../bin/hwyl', import.meta.url))
-const lock = join(process.env.HOME, 'Library', 'Application Support', 'Cursor', 'code.lock')
-const hooks = join(process.env.HOME, '.cursor', 'hooks.json')
-const socket = join(process.env.GROK_HOME, 'agent-host-daemon', 'daemon.sock')
-
-const write = (path, text) => {
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, text)
+const out = message => process.stdout.write(JSON.stringify(message) + '\n')
+const ask = (method, params) => new Promise(resolve => (waiting.set(++lastId, resolve), out({ id: lastId, method, params })))
+const tell = (update, sessionId = session, method = 'session/update') => out({ method, params: { sessionId, update, _meta: { promptId: turn?.promptId } } })
+const say = text => tell({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+function end(text, stopReason = 'end_turn') {
+  if (text) say(text)
+  if (turn) out({ id: turn.id, result: { stopReason } })
+  turn = undefined
 }
-const openApp = () => write(lock, String(process.pid))
-const read = path => JSON.parse(readFileSync(path, 'utf8'))
-const changedBefore = seconds => utimesSync(hooks, new Date(), new Date(Date.now() - seconds * 1000))
 
-const chat = (sessionId, more) => ({ sessionId, title: 'Fix\nthe cart', workspace: { workspacePaths: ['/work/shop'] }, updatedAt: '2026-01-02T03:04:05Z', requestedModel: { modelId: 'its-own' }, ...more })
-const chats = [
-  chat('one'),
-  chat('kid', { parent: { parentSessionId: 'one', rootSessionId: 'one' } }),
-  chat('aside', { sideChat: true }),
-  chat('far', { cloud: true }),
-  chat('homeless', { workspace: undefined }),
-]
-const sent = []
-const server = http2.createServer()
-server.on('stream', (stream, headers) => {
-  let text = ''
-  stream.setEncoding('utf8').on('data', chunk => (text += chunk))
-  stream.on('end', () => {
-    const body = JSON.parse(text)
-    const reply = (status, value) => {
-      stream.respond({ ':status': status, 'content-type': 'application/json' })
-      stream.end(JSON.stringify(value))
-    }
-    if (headers[':path'].endsWith('/ListSessions'))
-      return reply(200, { sessions: chats.filter(({ sessionId }) => !body.sessionId || sessionId === body.sessionId) })
-    if (body.action.userMessageAction.userMessage.text === 'too long') return reply(400, { message: 'the message is too long' })
-    sent.push(body)
-    reply(200, {})
+function judge(toolName, toolInput, cwd, state) {
+  if (state === 'unseen') return 'defer'
+  if (state === 'dies') return hook.failClosed ? 'deny' : 'defer'
+  const { decision } = JSON.parse(spawnSync(hook.command, hook.args, { input: JSON.stringify({ toolName, toolInput, cwd }), encoding: 'utf8' }).stdout)
+  return state === 'of the user' && decision === 'defer' ? 'ask' : decision
+}
+async function use(name, input, { hook: state, folder = cwd, by = session } = {}) {
+  tell({ sessionUpdate: 'tool_call', title: name }, by)
+  const decision = judge(name, input, folder, state)
+  const toolCall = { rawInput: { variant: name, ...input }, _meta: { 'x.ai/tool': { name } } }
+  const options = ['allow_always', 'allow_once', 'reject_once'].map(kind => ({ kind, optionId: kind + '-id' }))
+  const { outcome, _meta } = decision === 'deny' ? {} : await ask('session/request_permission', { sessionId: by, toolCall, options, _meta: { hookAsk: decision === 'ask' ? {} : null } })
+  const isAllowed = outcome?.optionId === 'allow_once-id'
+  if (isAllowed) ran.push(name)
+  tell({ sessionUpdate: 'tool_call_update', status: isAllowed ? 'completed' : 'failed' }, by)
+  // On a "no" without words Grok ends the turn.
+  if (outcome?.optionId === 'reject_once-id' && !_meta?.followup_message) end('', 'cancelled')
+  return isAllowed ? 'ran' : decision === 'defer' && state !== 'unseen' ? 'too late' : 'refused'
+}
+// A turn that Grok starts by itself, as when a command in the background ends. Hwyl has read the end of the last turn when it
+// answers what comes after that.
+async function ownTurn() {
+  await ask('x.ai/brand_new', {})
+  running.add('own turn')
+  out({ method: '_x.ai/queue/changed', params: { sessionId: session, runningPromptId: 'notifications-1' } })
+  await use(...push)
+}
+// A helper outlives the turn, starts a server and wants to push.
+async function help() {
+  tell({ sessionUpdate: 'subagent_spawned', subagent_id: 'kid' }, session, '_x.ai/session_notification')
+  tell({ sessionUpdate: 'task_backgrounded', task_id: 'server' }, 'kid', '_x.ai/task_backgrounded')
+  running.add('server')
+  end('started')
+  report = await use(...push, { by: 'kid' })
+  tell({ sessionUpdate: 'subagent_finished', subagent_id: 'kid' }, session, '_x.ai/session_notification')
+}
+
+async function answer(text) {
+  if (text === 'die') return ${DIES}
+  if (text === 'what ran?') return end([...ran, ...running].join(' ') || 'nothing')
+  if (text === 'what do you have?') return end(JSON.stringify({ auth: GROK_AUTH_PATH, settings: readdirSync(GROK_HOME).sort(), ...saved }))
+  if (text.startsWith('end ')) return end(...JSON.parse(text.slice(4)))
+  if (text === 'help') return help()
+  if (text === 'own turn') return (end('started'), (own = ownTurn()))
+  if (text.startsWith('raw ')) return end(JSON.stringify(await ask(text.slice(4), {})))
+  // Without that setting the end of a helper starts a turn by itself, and what Grok says there reaches nobody.
+  if (text.startsWith('Your helpers have ended.')) return end(GROK_AUTO_WAKE === '0' ? report : 'nothing new')
+  end(text.startsWith('use ') ? await use(...JSON.parse(text.slice(4))) : 'heard ' + text)
+}
+
+require('node:readline').createInterface({ input: process.stdin }).on('line', async line => {
+  const { id, method, params, result, error } = JSON.parse(line)
+  const reply = result => out({ id, result })
+  const refuse = code => out({ id, error: { code, message: 'no' } })
+  if (!method) return waiting.get(id)?.(result ?? error)
+  if (method === 'initialize') {
+    isLoaded = args.includes('--no-leader') && !params.clientCapabilities._meta?.['x.ai/folderTrust']
+    return reply({ authMethods: [{ id: 'cached_token' }] })
+  }
+  if (method === 'authenticate') return ((isSignedIn = params.methodId === 'cached_token'), reply({}))
+  if (method.startsWith('session/') && !isSignedIn) return refuse(-32000)
+  if (method === 'session/new') return ((cwd = params.cwd), reply({ sessionId: session }))
+  if (method === 'session/resume') {
+    session = params.sessionId
+    const folder = join(GROK_HOME, 'sessions', 'shop', session), history = join(folder, 'chat_history.jsonl')
+    saved = { files: readdirSync(folder), said: readFileSync(history, 'utf8') }
+    appendFileSync(history, 'more')
+    return reply({})
+  }
+  if (method === '_x.ai/hooks/list') {
+    const change = JSON.parse(LISTED ?? '{}')
+    return change ? reply({ result: { hooks: isLoaded ? [{ event: 'pre_tool_use', sourceDir: hooks, ...change }] : [] } }) : refuse(-32601)
+  }
+  if (method === 'session/prompt') {
+    // What a stopped turn still waited for is gone by now, and what another turn says is no answer.
+    waiting.clear()
+    process.stdout.write('no JSON\n')
+    say('not yours')
+    turn = { id, promptId: params._meta.promptId }
+    return answer(params.prompt[0].text)
+  }
+  if (method === 'session/cancel') return (running.delete('own turn'), end('', 'cancelled'))
+  if (method === '_x.ai/task/kill') {
+    if (params.sessionId === 'kid') running.delete(params.taskId)
+    own = ownTurn()
+    return reply({})
+  }
+  if (method === 'session/close') return (await own, reply({}))
+})
+`
+const folder = realpathSync(mkdtempSync(join(tmpdir(), 'grok-run-')))
+after(() => rmSync(folder, { recursive: true }))
+const [project, home] = [join(folder, 'shop'), join(folder, 'home')]
+const session = join(home, 'sessions', 'shop', 'abc')
+const write = (path, text = '') => (mkdirSync(dirname(path), { recursive: true }), writeFileSync(path, text))
+write(join(folder, 'grok'), STAND_IN)
+chmodSync(join(folder, 'grok'), 0o755)
+mkdirSync(project)
+for (const name of ['requirements.toml', 'hooks/own.json']) write(join(home, name))
+Object.assign(process.env, { GROK_CLI_PATH: join(folder, 'grok'), GROK_HOME: home, GROK_AUTH_PATH: '', TMPDIR: folder })
+
+const agents = []
+afterEach(() => Promise.all(agents.splice(0).map(agent => agent.close())))
+const open = async options => {
+  const agent = await run({ cwd: project, env: {}, ask: () => false, ...options })
+  agents.push(agent)
+  return agent
+}
+
+// Outside of the project, and what git or Grok can run a program from.
+const guarded = [join(folder, 'x'), join(home, 'plan.md'), join(session, 'summary.json'), '.git/config', 'new/.Grok/config.toml', '.claude/settings.json', '.cursor/hooks.json', '.mcp.json']
+keepsPromises('Grok', {
+  open,
+  asked: [
+    ['git push', 'run_terminal_command', { command: 'git push' }],
+    ['git push', 'monitor', { command: 'git push' }],
+    ['shop__order', 'use_tool', { tool_name: 'shop__order', tool_input: {} }],
+    ['scheduler_create', 'scheduler_create', { prompt: 'x' }],
+    ...guarded.map(file_path => ['write', 'write', { file_path }]),
+  ],
+  unread: [['run_terminal_command', { command: ['git', 'push'] }], ['monitor', { script: 'git push' }], [null, { command: 'git push' }]],
+  free: [['run_terminal_command', { command: 'pnpm test' }], ['spawn_subagent', { prompt: 'git push' }], ['write', { file_path: 'new/x' }], ['search_replace', { file_path: join(project, 'x') }], ['hashline_edit', { file_path: 'x' }], ['write', { file_path: join(session, 'plan.md') }]],
+  reads: [['read_file', { target_file: 'x' }], ['run_terminal_command', { command: 'git log' }]],
+  writes: [['write', { file_path: 'x' }], ['run_terminal_command', { command: 'touch x' }], ['monitor', { command: 'ls' }], ['spawn_subagent', { prompt: 'x' }]],
+})
+
+test('Grok: no session opens without the hook of Hwyl, and what the hook missed, or a hook of the user asks about, needs a clear yes', async () => {
+  for (const change of [null, { event: 'post_tool_use' }, { disabled: true }, { sourceDir: '/other' }]) {
+    await assert.rejects(open({ env: { LISTED: JSON.stringify(change) } }), /did not load the part of Hwyl that asks you/, JSON.stringify(change))
+  }
+  const calls = [
+    ['list_dir', {}, { hook: 'dies' }],
+    ['list_dir', {}, { hook: 'of the user' }],
+    ['run_terminal_command', { command: 'git push' }, { hook: 'unseen' }],
+    // A helper can work in another folder.
+    ['write', { file_path: 'x' }, { folder }],
+  ]
+  for (const isAside of [false, true]) {
+    let questions = 0
+    const agent = await open({ isAside, ask: () => (questions++, 'yes') })
+    for (const call of calls) assert.equal((await agent.send('use ' + JSON.stringify(call))).text, 'refused', JSON.stringify(call))
+    // Nobody can say yes to a call whose hook died.
+    assert.equal(questions, isAside ? 0 : 3)
+    for (const [request, reply] of [['x.ai/brand_new', /"code":-32601/], ['session/request_permission', /"code":-32603/], ['_x.ai/exit_plan_mode', /approved/]]) assert.match((await agent.send('raw ' + request)).text, reply)
+  }
+})
+
+test('Grok: the answer waits for the helpers of a message, and a turn without a whole answer ends as an error', async () => {
+  const isWaiting = Promise.withResolvers()
+  let pid, isLast
+  const agent = await open({
+    onSession: id => (pid = Number(id)),
+    onActivity: text => text && isWaiting.resolve(),
+    ask: async () => (await isWaiting.promise, isLast && process.kill(pid), true),
   })
-})
-mkdirSync(dirname(socket), { recursive: true })
-await new Promise(resolve => server.listen(socket, resolve))
-after(() => {
-  server.close()
-  rmSync(root, { recursive: true, force: true })
+  assert.deepEqual(await agent.send('help'), { status: 'answer', text: 'ran' })
+  isLast = true
+  // Grok says nothing, stops in the middle, and ends while Hwyl waits for the helper.
+  for (const text of ['end [""]', 'end ["half","max_tokens"]', 'help']) assert.equal((await agent.send(text)).status, 'error', text)
 })
 
-// The fake host is in this process, so what asks it must not block.
-function start(file, args, input, env) {
-  const child = spawn(process.execPath, [file, ...args], { cwd: root, env })
-  let stdout = ''
-  let stderr = ''
-  child.stdout.on('data', data => (stdout += data))
-  child.stderr.on('data', data => (stderr += data))
-  child.stdin.end(input)
-  return new Promise(resolve => child.on('close', code => resolve({ code, stdout, stderr })))
-}
-
-test('the chats that can join are the ones the user has, while the app is open', async () => {
-  assert.deepEqual(await sessions(), [])
-  openApp()
-  const found = await sessions()
-  assert.deepEqual(found[0], { session: 'one', title: 'Fix the cart', cwd: '/work/shop', at: Date.parse('2026-01-02T03:04:05Z') })
-  assert.deepEqual(found.map(({ session }) => session), ['one'])
-})
-
-test('without the app there are no chats to join, and a message is refused', async () => {
-  openApp()
-  const program = process.env.GROK_BUILD_PATH
-  process.env.GROK_BUILD_PATH = join(root, 'no-app')
-  try {
-    assert.deepEqual(await sessions(), [])
-    await assert.rejects(push('one', 'hello'), /the Grok Build app is not on this computer/)
-  } finally {
-    process.env.GROK_BUILD_PATH = program
+test('Grok: after Stop, or once its chat closes, nothing goes on, also not what was on its way', async () => {
+  for (const [text, leave, when] of [['help', 'interrupt', 'question'], ['own turn', 'close', 'question'], ['own turn', 'close', 'tool_call']]) {
+    const lastCall = Promise.withResolvers()
+    let questions = 0
+    const agent = await open({
+      ask: () => (questions++, agent[leave](), true),
+      onEvent({ sessionUpdate, status }) {
+        if (sessionUpdate === when) agent[leave]()
+        if (status) lastCall.resolve(status)
+      },
+    })
+    assert.equal((await agent.send(text)).status, leave === 'close' ? 'answer' : 'aborted')
+    assert.equal(await lastCall.promise, 'failed')
+    assert.equal(questions, when === 'question' ? 1 : 0)
+    if (leave === 'interrupt') assert.equal((await agent.send('what ran?')).text, 'nothing')
   }
 })
 
-test('a message goes in only when Grok would ask the user, and the chat keeps its model', async () => {
-  openApp()
-  await assert.rejects(push('one', 'hello'), /Grok did not take the message: Grok would not ask you before a push\. Run: hwyl setup/)
-  gate.add()
-  changedBefore(60)
-  await push('one', 'hello')
-  assert.equal(sent.length, 1)
-  const [{ sessionId, delivery, requestedModel, action }] = sent
-  assert.deepEqual({ sessionId, delivery, requestedModel, text: action.userMessageAction.userMessage.text }, { sessionId: 'one', delivery: 'AGENT_HOST_SEND_DELIVERY_QUEUE', requestedModel: { modelId: 'its-own' }, text: 'hello' })
-  await assert.rejects(push('gone', 'hello'), /it no longer has this chat/)
-  await assert.rejects(push('aside', 'hello'), /it no longer has this chat/)
-  await assert.rejects(push('one', 'too long'), /Grok did not take the message: the message is too long/)
-  rmSync(lock)
-  await assert.rejects(push('one', 'hello'), /the app is not open/)
-  gate.remove()
-})
-
-test('no message goes in unless all hooks are what Hwyl writes, with a node that runs', async () => {
-  openApp()
-  gate.add()
-  const { hooks: ours } = read(hooks)
-  const { beforeShellExecution, beforeMCPExecution } = ours
-  const node = nodeOf(beforeShellExecution[0].command)
-  const plain = join(root, 'plain')
-  write(plain, '')
-  const without = step => Object.fromEntries(Object.entries(ours).filter(([name]) => name !== step))
-  const all = change => Object.fromEntries(Object.entries(ours).map(([step, [entry]]) => [step, [{ ...entry, ...change(entry) }]]))
-  const saying = (text, other) => all(({ command }) => ({ command: command.replaceAll(text, other) }))
-  const before = sent.length
-  for (const [what, entries] of Object.entries({
-    'none for a command': without('beforeShellExecution'),
-    'none for an MCP call': without('beforeMCPExecution'),
-    'none for a message to Hwyl': without('preToolUse'),
-    'each at the step of the other': { ...ours, beforeShellExecution: beforeMCPExecution, beforeMCPExecution: beforeShellExecution },
-    'a call runs when the hook fails': all(() => ({ failClosed: false })),
-    'the app gives up before the hook does': all(() => ({ timeout: 60 })),
-    'only for some commands': all(() => ({ matcher: 'npm' })),
-    'another copy of Hwyl': saying(GATE, '/old/hwyl/connectors/grok/joined.mjs'),
-    'another folder of Hwyl': saying(process.env.HWYL_HOME, '/old/home'),
-    'a node that is gone': saying(node, join(root, 'gone')),
-    'a node that does not run': saying(node, plain),
-    'an address, which the app cuts off': { ...ours, stop: [{ command: 'curl http://localhost' }] },
-    'a comment for the app, from one command of the user to another': { sessionStart: [{ command: 'ls dist/*' }], ...ours, stop: [{ command: 'ls */dist' }] },
-  })) {
-    write(hooks, JSON.stringify({ version: 1, hooks: entries }))
-    await assert.rejects(push('one', 'hello'), /Grok would not ask you before a push\. Run: hwyl setup/, what)
-  }
-  assert.equal(sent.length, before)
-  const own = { command: 'mine' }
-  write(hooks, JSON.stringify({ version: 1, hooks: { ...ours, beforeShellExecution: [own, ...beforeShellExecution], beforeMCPExecution: [own, ...beforeMCPExecution] } }))
-  changedBefore(60)
-  await push('one', 'hello')
-  assert.equal(sent.length, before + 1)
-  gate.remove()
-})
-
-test('no message goes into a chat for which the app leaves out the hooks, because the agent could change them', async () => {
-  openApp()
-  gate.add()
-  changedBefore(60)
-  const { HOME } = process.env
-  const leftOut = /would not ask you before a push, because the app leaves out your hooks/
-  const inFolders = async (...workspacePaths) => {
-    chats[0].workspace = { workspacePaths }
-    await push('one', 'hello')
-  }
-  for (const folder of [HOME, dirname(HOME), join(HOME, '.cursor')]) await assert.rejects(inFolders('/work/shop', folder), leftOut, folder)
-  // Also when an edit there would need an OK: in a repository, or next to settings that nobody can find.
-  const parts = ['HEAD', 'objects', 'refs'].map(name => join(HOME, name))
-  parts.forEach(part => mkdirSync(part))
-  await assert.rejects(inFolders('/work/shop', HOME), leftOut)
-  parts.forEach(part => rmSync(part, { recursive: true }))
-  symlinkSync('x'.repeat(300), join(HOME, '.git'))
-  await assert.rejects(inFolders('/work/shop', HOME), leftOut)
-  unlinkSync(join(HOME, '.git'))
-  await inFolders('/work/shop', join(HOME, 'shop'))
-  await inFolders(HOME, '/work/shop')
-  // Behind a link the first folder counts too.
-  const elsewhere = join(root, 'elsewhere')
-  renameSync(join(HOME, '.cursor'), elsewhere)
-  symlinkSync(elsewhere, join(HOME, '.cursor'))
-  for (const folder of [HOME, elsewhere]) await assert.rejects(inFolders(folder), leftOut, folder)
-  await inFolders('/work/shop')
-  unlinkSync(join(HOME, '.cursor'))
-  renameSync(elsewhere, join(HOME, '.cursor'))
-  gate.remove()
-})
-
-test('a message waits until the open app has read a change of its hooks', async () => {
-  openApp()
-  gate.add()
-  const before = sent.length
-  changedBefore(4)
-  const pushed = push('one', 'hello')
-  await new Promise(resolve => setTimeout(resolve, 300))
-  assert.equal(sent.length, before)
-  await pushed
-  assert.equal(sent.length, before + 1)
-  gate.remove()
-})
-
-test('the gate is added to and removed from the hooks of the user, which stay', () => {
-  const own = { command: 'curl http://localhost///mine dist/**/*' }
-  const older = { command: "'/usr/bin/node' '/old/hwyl/connectors/grok/joined.mjs' '/old/home'" }
-  write(hooks, JSON.stringify({ version: 1, hooks: { beforeShellExecution: [own, older], stop: [own] } }))
-  gate.add()
-  const added = read(hooks).hooks
-  assert.equal(added.beforeShellExecution.length, 2)
-  assert.deepEqual(added.beforeShellExecution[0], own)
-  assert.equal(added.beforeMCPExecution.length, 1)
-  // Not before every other tool too.
-  assert.deepEqual(added.preToolUse.map(({ matcher }) => matcher), ['Shell'])
-  for (const { command } of [added.beforeShellExecution[1], added.beforeMCPExecution[0], added.preToolUse[0]]) assert.ok(command.includes(`'${GATE}' '${process.env.HWYL_HOME}' `))
-  assert.deepEqual(added.stop, [own])
-  // The app would take what follows for a comment, or what is in between.
-  assert.doesNotMatch(readFileSync(hooks, 'utf8'), /\/\/|\*\//)
-  gate.remove()
-  assert.deepEqual(read(hooks), { version: 1, hooks: { beforeShellExecution: [own], stop: [own] } })
-
-  // Only a file with nothing of the user in it goes.
-  const other = { version: 1, other: 'mine', hooks: {} }
-  write(hooks, JSON.stringify(other))
-  gate.add()
-  gate.remove()
-  assert.deepEqual(read(hooks), other)
-  rmSync(hooks)
-  gate.add()
-  gate.remove()
-  assert.ok(!existsSync(hooks))
-
-  write(hooks, '{ not json')
-  assert.throws(() => gate.add(), /hooks\.json is not valid JSON/)
-  assert.equal(readFileSync(hooks, 'utf8'), '{ not json')
-  rmSync(hooks)
-})
-
-test('with a shell that would fail at the hook, the gate is not added and an earlier one goes', t => {
-  t.after(() => (process.env.SHELL = '/bin/sh'))
-  for (const [shell, isFine] of [['/bin/bash', true], ['/opt/homebrew/bin/fish', false], ['/bin/zsh', true], ['/bin/tcsh', false], ['/bin/csh', false]]) {
-    process.env.SHELL = shell
-    if (isFine) gate.add()
-    else assert.throws(() => gate.add(), new RegExp(`does not work with your shell, ${basename(shell)}, so chats of the app get no messages\\. It needs one of: sh, bash, zsh, dash, ksh$`))
-    assert.equal(existsSync(hooks), isFine, shell)
-  }
-})
-
-test('a chat joins from inside, also when its app carries the names of other sessions', async () => {
-  openApp()
-  rmSync(process.env.HWYL_HOME, { recursive: true, force: true })
-  const { HWYL_ME, OPENCODE_SESSION_ID, ...clean } = process.env
-  const { code, stderr } = await start(CLI, ['join'], '', { ...clean, CURSOR_CONVERSATION_ID: 'one', CLAUDE_CODE_SESSION_ID: 'left-over', CODEX_THREAD_ID: 'left-over', PI_SESSION_ID: 'left-over' })
-  assert.equal(code, 0, stderr)
-  assert.match(stderr, /this chat is in Hwyl as @grok/)
-  assert.ok(existsSync(join(process.env.HWYL_HOME, 'members', 'grok-one.json')))
+test('Grok: a side chat goes on in a copy, with the settings of the user, and leaves nothing', async () => {
+  // Grok may be writing: half a line, and files that are gone in a moment.
+  const files = { 'chat_history.jsonl': '{"said":"blue"}\n{"sai', 'chat_history.jsonl.lock': '', 'summary.json.1.tmp': '' }
+  for (const [name, text] of Object.entries(files)) write(join(session, name), text)
+  const agent = await open({ isAside: true, session: 'abc' })
+  assert.deepEqual(JSON.parse((await agent.send('what do you have?')).text), { auth: join(home, 'auth.json'), settings: ['hooks', 'requirements.toml', 'sessions'], files: ['chat_history.jsonl'], said: '{"said":"blue"}\n' })
+  await agent.close()
+  await assert.rejects(open({ isAside: true, session: 'not-saved' }), /nothing to copy/)
+  assert.deepEqual(readdirSync(folder).filter(name => name.startsWith('hwyl-')), [])
+  for (const [name, text] of Object.entries(files)) assert.equal(readFileSync(join(session, name), 'utf8'), text)
 })

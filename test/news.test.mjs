@@ -3,39 +3,29 @@ import { test } from 'node:test'
 
 import { newsOf } from '../page/news.js'
 
-const chats = [{ id: 'home' }, { id: 'game' }]
-const member = (id, chat, more) => ({ id, chat, ...more })
-const state = (members, asks = []) => ({ chats, members, asks })
-const working = { pending: { id: 'm' } }
-const news = (before, after) => newsOf(before, after).map(({ chat, waits }) => [chat.id, waits])
+const works = (id, chat) => ({ id, chat, pending: { id: 'm' } })
+const rests = (id, chat, more) => ({ id, chat, ...more })
+const told = (before, after) => newsOf(...[before, after].map(state => ({ chats: [{ id: 'home' }, { id: 'game' }], asks: [], ...state }))).map(({ chat, waits, isAside }) => [chat.id, waits ?? (isAside ? 'aside' : 'done')])
 
-test('a chat is done when the last one in it stops working', () => {
-  const both = state([member('a', 'home', working), member('b', 'home', working), member('c', 'game', working)])
-  const one = state([member('a', 'home'), member('b', 'home', working), member('c', 'game', working)])
-  const none = state([member('a', 'home'), member('b', 'home'), member('c', 'game', working)])
-  assert.deepEqual(news(both, one), [])
-  assert.deepEqual(news(one, none), [['home', undefined]])
-  assert.deepEqual(news(none, none), [])
-})
-
-test('a chat that starts to wait for the user is told once, and not as done', () => {
-  const before = state([member('a', 'home', working), member('b', 'game', working)])
-  const asking = state([member('a', 'home', { isAsking: true }), member('b', 'game', working)], [{ id: 'k', member: 'b' }])
-  assert.deepEqual(news(before, asking), [['home', 'a'], ['game', 'k']])
-  assert.deepEqual(news(asking, asking), [])
-  const second = state(asking.members, [...asking.asks, { id: 'l', member: 'b' }])
-  assert.deepEqual(news(asking, second), [['game', 'l']])
-})
-
-test('an answer on the side is told once, also next to other news', () => {
-  const told = (before, after) => newsOf(before, after).map(({ chat, isAside }) => [chat.id, isAside])
-  const busy = state([member('a', 'home', working)])
-  const answered = { ...busy, asides: [{ chat: 'home', at: 5 }] }
-  assert.deepEqual(told({ ...busy, asides: [] }, answered), [['home', true]])
-  assert.deepEqual(told(answered, answered), [])
-  assert.deepEqual(told(answered, { ...busy, asides: [] }), [])
-  assert.deepEqual(told(answered, { ...busy, asides: [{ chat: 'home', at: 6 }] }), [['home', true]])
-  assert.deepEqual(told(busy, { ...state([member('a', 'home')]), asides: [{ chat: 'home', at: 5 }] }), [['home', undefined], ['home', true]])
-  // A server of an older version does not tell.
-  assert.deepEqual(told(busy, busy), [])
+test('the page tells once when a chat is done, when it waits for the user, and when a side chat answered', () => {
+  const both = [works('a', 'home'), works('b', 'home'), works('c', 'game')]
+  const one = [rests('a', 'home'), works('b', 'home'), works('c', 'game')]
+  const none = [rests('a', 'home'), rests('b', 'home'), works('c', 'game')]
+  const asking = [rests('a', 'home', { isAsking: true }), works('b', 'home'), works('c', 'game')]
+  const ask = { id: 'k', member: 'c' }
+  for (const [what, before, after, news] of [
+    ['one of two is done', { members: both }, { members: one }, []],
+    ['the last one is done', { members: one }, { members: none }, [['home', 'done']]],
+    ['the last one is done, and a question still waits', { members: one, asks: [{ id: 'k', member: 'b' }] }, { members: none, asks: [{ id: 'k', member: 'b' }] }, []],
+    ['nothing is new', { members: none }, { members: none }, []],
+    ['two chats wait', { members: both }, { members: asking, asks: [ask] }, [['home', 'a'], ['game', 'k']]],
+    ['they still wait', { members: asking, asks: [ask] }, { members: asking, asks: [ask] }, []],
+    ['one more question', { members: asking, asks: [ask] }, { members: asking, asks: [ask, { id: 'l', member: 'c' }] }, [['game', 'l']]],
+    ['an answer on the side', { members: one, asides: [] }, { members: one, asides: [{ chat: 'home', at: 5 }] }, [['home', 'aside']]],
+    ['the same answer', { members: one, asides: [{ chat: 'home', at: 5 }] }, { members: one, asides: [{ chat: 'home', at: 5 }] }, []],
+    ['the next answer', { members: one, asides: [{ chat: 'home', at: 5 }] }, { members: one, asides: [{ chat: 'home', at: 6 }] }, [['home', 'aside']]],
+    ['the side chat is closed', { members: one, asides: [{ chat: 'home', at: 5 }] }, { members: one, asides: [] }, []],
+    // A Hwyl of before side chats does not tell of them.
+    ['both at once, after an update', { members: one }, { members: none, asides: [{ chat: 'home', at: 5 }] }, [['home', 'done'], ['home', 'aside']]],
+  ]) assert.deepEqual(told(before, after), news, what)
 })

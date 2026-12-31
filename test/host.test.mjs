@@ -1,23 +1,29 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 const home = mkdtempSync(join(tmpdir(), 'hwyl-host-'))
 after(() => rmSync(home, { recursive: true, force: true }))
 process.env.HWYL_HOME = home
-const { addAgent, answerAsk, askJoined, openAsks } = await import('../lib/host.mjs')
-const { addMember, createChat, seat } = await import('../lib/room.mjs')
+const { addAgent, answerAsk, askJoined, closeAll, openAsks, start, stop } = await import('../lib/host.mjs')
+const { addMember, archiveChat, createChat, history, post, seat } = await import('../lib/room.mjs')
+const { tools } = await import('../lib/tools.mjs')
 
 const chat = createChat({ cwd: home, title: 'Shop' }).id
-const { id: joined } = addMember({ tool: 'grok', session: 'g1', chat, cwd: home })
+const [joined, second] = ['g1', 'g2'].map(session => addMember({ tool: 'grok', session, chat, cwd: home }).id)
 const question = { command: 'git push', title: 'Grok wants to run a command', detail: 'git push' }
+const choose = choice => {
+  assert.equal(openAsks().length, 1)
+  answerAsk(openAsks()[0].id, choice)
+}
 
-test('a hook asks only for a session of the user that is in an open chat', async () => {
+test('a hook asks only for a session of the user that is in an open chat, and only while it waits', async () => {
   const answer = askJoined(joined, question)
   assert.deepEqual(openAsks().map(({ member, detail }) => [member, detail]), [[joined, 'git push']])
-  answerAsk(openAsks()[0].id, 'yes')
+  choose('yes')
   assert.equal(await answer, true)
 
   // One that Hwyl runs asks through its runner.
@@ -28,29 +34,79 @@ test('a hook asks only for a session of the user that is in an open chat', async
     assert.equal(askJoined(joined, question), undefined)
   }
   seat(joined, chat)
-  assert.deepEqual(openAsks(), [])
-})
-
-test('what a tool asks waits for the user, whatever its command says, until they allow that tool for good', async () => {
-  const harmless = askJoined(joined, { command: 'ls', title: 'Codex wants to use the network', detail: 'ls' })
-  answerAsk(openAsks()[0].id, 'always')
-  assert.equal(await harmless, true)
-  const again = askJoined(joined, { command: 'ls', title: '', detail: 'ls' })
-  answerAsk(openAsks()[0].id, 'no')
-  assert.equal(await again, false)
-
-  const tool = { tool: 'mail/send', title: 'Grok wants to use mail/send', detail: '{}' }
-  const first = askJoined(joined, tool)
-  answerAsk(openAsks()[0].id, 'always')
-  assert.equal(await first, true)
-  assert.equal(await askJoined(joined, tool), true)
-  assert.deepEqual(openAsks(), [])
-  const command = askJoined(joined, { ...question, tool: tool.tool })
-  answerAsk(openAsks()[0].id, 'no')
-  assert.equal(await command, false)
-})
-
-test('a hook that has hung up already leaves no question on the page, and gets no yes', async () => {
   assert.equal(await askJoined(joined, question, AbortSignal.abort()), false)
   assert.deepEqual(openAsks(), [])
+})
+
+test('"always" counts for one tool of one agent, and never for a command', async () => {
+  const tool = { tool: 'mail/send', title: 'Grok wants to use mail/send', detail: '{}' }
+  const first = askJoined(joined, tool)
+  choose('always')
+  assert.equal(await first, true)
+  assert.equal(await askJoined(joined, tool), true)
+  // What a tool asks about waits for the user also when its command looks harmless, such as one that wants to use the network.
+  const command = { command: 'ls', title: 'Codex wants to use the network', detail: 'ls' }
+  const always = askJoined(joined, command)
+  choose('always')
+  assert.equal(await always, true)
+  for (const [id, ask] of [[joined, command], [joined, { ...question, tool: tool.tool }], [joined, { ...tool, tool: 'mail/delete' }], [second, tool]]) {
+    const answer = askJoined(id, ask)
+    choose('no')
+    assert.equal(await answer, false)
+  }
+})
+
+test('no agent stays busy for good: a tool that does not start, Stop while it starts, an archived chat, a full disk', { timeout: 10_000 }, async () => {
+  // This one starts when the test says so, and then works until it is stopped.
+  let starting
+  const got = []
+  tools.odd = {
+    run: ({ ask }) => new Promise((resolve, reject) => {
+      let work
+      const push = async () => ({ status: 'answer', text: (await ask(question)) ? 'pushed' : 'not pushed' })
+      const send = prompt => (got.push(prompt), (work = Promise.withResolvers()), /push/.test(prompt) ? push() : work.promise)
+      const runner = { send, interrupt: () => work?.resolve({ status: 'aborted', text: 'Stopped.' }), close: async () => {}, exited: new Promise(() => {}) }
+      starting = { open: () => resolve(runner), fail: () => reject(new Error('no Odd on this computer')) }
+    }),
+  }
+  const agent = addAgent({ tool: 'odd', chat, cwd: home })
+  const until = async find => {
+    for (let value; !(value = find()); ) await sleep(20)
+    return find()
+  }
+  async function tell(text) {
+    const { id } = await post({ from: 'user', chat, to: [agent], text })
+    return { answer: () => until(() => history().find(({ replyTo }) => replyTo === id)) }
+  }
+  const started = () => until(() => starting)
+  start()
+  after(closeAll)
+
+  let turn = await tell('one')
+  await started()
+  starting.fail()
+  const { status, text } = await turn.answer()
+  assert.deepEqual([status, text], ['error', 'no Odd on this computer'])
+
+  starting = undefined
+  turn = await tell('two')
+  await started()
+  stop(agent.id)
+  starting.open()
+  assert.deepEqual([(await turn.answer()).status, got.length], ['aborted', 0])
+
+  // The turn waits for the answer to its question, so Stop gives one.
+  turn = await tell('push it')
+  await until(() => openAsks().length)
+  stop(agent.id)
+  assert.equal((await turn.answer()).text, 'not pushed')
+
+  turn = await tell('three')
+  await until(() => got.length > 1)
+  archiveChat(chat)
+  // The answer waits until it can be saved.
+  chmodSync(join(home, 'messages'), 0o500)
+  await sleep(700)
+  chmodSync(join(home, 'messages'), 0o700)
+  assert.equal((await turn.answer()).status, 'aborted')
 })

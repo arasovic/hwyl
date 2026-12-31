@@ -47,8 +47,8 @@ The Claude Code checks need Claude Code. CI runs them on Linux, and `npm test` o
 ## Rules
 
 - **No dependencies.** Hwyl runs on Node alone.
-- **A fix brings a test** that fails without it.
-- **Only the user approves.** A message from an agent never counts as an OK. A change to approvals, to the key of the page or to what a side chat may do needs a test.
+- **A test guards a promise to the user**, such as "nothing is pushed without a yes" or "no message is lost". Do not write one for each case. For a fix, add a line to a test that is there. Write a new one when nothing guards that promise yet, and none when the fault harms nobody.
+- **Only the user approves.** A message from an agent never counts as an OK. A change to approvals, to the key of the page or to what a side chat may do always needs a test. A line in one that is there is enough.
 - **The list of risky commands has two copies**, in `lib/risky.mjs` and `connectors/claude/hooks/register.tsx`. Change both, and add the command to `test/risky.test.mjs`.
 - **Comments give the reason.** The code says what it does.
 - **English everywhere**, in short sentences and common words.

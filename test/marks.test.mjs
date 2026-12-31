@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { SESSION_IDS } from '../lib/marks.mjs'
 
@@ -43,22 +45,26 @@ Object.assign(process.env, all([...LEFT, ...Object.values(OWN).flatMap(names => 
 Object.assign(process.env, { HOME: root, HWYL_HOME: join(root, 'hwyl'), FAKE_LOG: log, PATH: bin + delimiter + process.env.PATH })
 const { tools } = await import('../lib/tools.mjs')
 
-test('every tool has the name of its session id in lib/marks.mjs', () => {
+test('a session that Hwyl starts does not learn from its environment which one Hwyl was started in', async () => {
+  // "hwyl" finds out from there who calls it, so a new tool needs its line too.
   assert.deepEqual([...new Set(SESSION_IDS.map(([tool]) => tool))].sort(), Object.keys(tools).sort())
-})
-
-for (const [tool, { run, models }] of Object.entries(tools)) {
-  test(`${tool} does not learn from its environment which session Hwyl was started in`, async () => {
+  for (const [tool, { run, models }] of Object.entries(tools)) {
     rmSync(log, { force: true })
     const runner = await run({ cwd: root, env: {}, ask: async () => false, onSession() {}, onActivity() {}, onEvent() {} }).catch(() => {})
     await runner?.close()
     await models({ cwd: root }).catch(() => {})
-    assert.ok(existsSync(log), 'it did not start')
     const seen = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
-    assert.ok(seen.length > 1, 'only one of run() and models() started it')
+    assert.ok(seen.length > 1, `only one of run() and models() started ${tool}`)
     for (const env of seen) {
-      assert.deepEqual([...LEFT, ...(OWN[tool]?.split(' ') ?? [])].filter(name => name in env), [])
-      assert.deepEqual(KEPT.filter(name => !(name in env)), [])
+      assert.deepEqual([...LEFT, ...(OWN[tool]?.split(' ') ?? [])].filter(name => name in env), [], tool)
+      assert.deepEqual(KEPT.filter(name => !(name in env)), [], tool)
     }
-  })
-}
+  }
+})
+
+test('a chat speaks under its own name, also when its app was started from the chat of another tool', () => {
+  // OpenCode's service and Grok's app hand on the ids that they were started with.
+  const { OPENCODE_SESSION_ID, ...inGrok } = process.env
+  const nameIn = env => /as (@\w+)/.exec(spawnSync(process.execPath, [fileURLToPath(new URL('../bin/hwyl', import.meta.url)), 'join'], { env, encoding: 'utf8' }).stderr)?.[1]
+  assert.deepEqual([nameIn(process.env), nameIn(inGrok)], ['@opencode', '@grok'])
+})
