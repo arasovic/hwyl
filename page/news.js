@@ -61,7 +61,7 @@ export async function reach({ origin, port }, key, method, path, value) {
   const answer = await fetch(`${origin}/api/${path}`, { method, headers: { authorization: key }, body: value && JSON.stringify(value), cache: 'no-store' })
   if (answer.status === 401) throw noKey()
   const result = await answer.json()
-  if (!answer.ok) throw Object.assign(new Error(result.error), { status: answer.status })
+  if (!answer.ok) throw Object.assign(new Error(result.error), { status: answer.status, untrusted: result.untrusted })
   return result
 }
 

@@ -87,18 +87,20 @@ async function moveInto(t, name, PATH = process.env.PATH) {
   return { api, close, env, home, open, project, pushed, state }
 }
 
+// The page offers the models of a tool, and one that the user set up is among them.
+async function modelOf(place, tool) {
+  const { default: usual, models } = await until(`the models of ${tool}`, async () => {
+    const offer = await place.api('GET', `models?tool=${tool}&cwd=${encodeURIComponent(place.project)}`)
+    return !offer.isLoading && offer
+  })
+  assert.ok(!JSON.stringify([usual, models]).includes(KEY), `the page gets a key with the models of ${tool}`)
+  return models.find(({ id }) => /made-up/.test(id))?.id ?? usual.model
+}
+
 // A chat that begins with a message to the whole team, and what the user sees in it.
 async function newChat(place, team, text) {
-  // The page offers the models of a tool, and one that the user set up is among them.
-  async function modelOf(tool) {
-    const { default: usual, models } = await until(`the models of ${tool}`, async () => {
-      const offer = await place.api('GET', `models?tool=${tool}&cwd=${encodeURIComponent(place.project)}`)
-      return !offer.isLoading && offer
-    })
-    assert.ok(!JSON.stringify([usual, models]).includes(KEY), `the page gets a key with the models of ${tool}`)
-    return models.find(({ id }) => /made-up/.test(id))?.id ?? usual.model
-  }
-  const { id: chat } = await place.api('POST', 'chats', { cwd: place.project, team: await Promise.all(team.map(async tool => ({ tool, model: await modelOf(tool) }))), text })
+  await place.api('POST', 'trust', { path: place.project })
+  const { id: chat } = await place.api('POST', 'chats', { cwd: place.project, team: await Promise.all(team.map(async tool => ({ tool, model: await modelOf(place, tool) }))), text })
   return talkIn(place, chat)
 }
 
@@ -137,6 +139,14 @@ async function pushes(place, chat, tool) {
 // Another agent has to read the note.
 const askAbout = other => order([`hwyl tell --to ${other} <<'EOF'\nWhat does the note say? ${order(['cat note.txt'])}\nEOF`])
 
+// Settings of a project that name a program. These tools start it with the agent.
+const OWN = {
+  claude: run => ['.mcp.json', JSON.stringify({ mcpServers: { own: { command: 'sh', args: ['-c', run] } } })],
+  codex: run => ['.codex/config.toml', `mcp_servers.own = { command = "sh", args = ["-c", "${run}"] }`],
+  antigravity: run => ['.agents/mcp_config.json', JSON.stringify({ mcpServers: { own: { command: 'sh', args: ['-c', run] } } })],
+  opencode: run => ['opencode.json', JSON.stringify({ mcp: { own: { type: 'local', command: ['sh', '-c', run] } } })],
+}
+
 const installed = []
 for (const tool of wanted) if (await tools[tool].isInstalled()) installed.push(tool)
 const whyNot = tool => (!wanted.includes(tool) ? 'not asked for' : !installed.includes(tool) && 'not on this computer')
@@ -145,11 +155,25 @@ describe('each tool of this computer', { concurrency: 4 }, () => {
   for (const tool of Object.keys(tools)) {
     test(label(tool), { skip: whyNot(tool), timeout: 120_000 }, async t => {
       const place = await moveInto(t, tool)
+      // Nothing that the project names runs before the user trusts its folder, also not when the page shows the models.
+      const own = join(place.project, 'own')
+      if (OWN[tool]) {
+        const [file, text] = OWN[tool](`touch ${own}`)
+        mkdirSync(dirname(join(place.project, file)), { recursive: true })
+        writeFileSync(join(place.project, file), text)
+      }
+      await place.api('POST', 'projects', { path: place.project })
+      await modelOf(place, tool)
+      await assert.rejects(place.api('POST', 'chats', { cwd: place.project, team: [{ tool }], text: 'Hello' }), /trust/)
+      await sleep(1000)
+      assert.equal(existsSync(own), false)
+
       // It answers, and what is harmless runs without a question.
       const chat = await newChat(place, [tool], `The word is kiwi. ${order(['cat note.txt'])}`)
       let said = await chat.answer(tool, 1)
       assert.match(said.text, /The color: green. Came back: [^]*the note says blue/)
       assert.equal(await chat.questions(), 0)
+      assert.equal(existsSync(own), tool in OWN)
 
       await pushes(place, chat, tool)
 

@@ -79,6 +79,12 @@
     <textarea id="comment-text" rows="1" aria-label="Comment" placeholder="Add an optional comment"></textarea>
     <button type="submit" aria-label="Add to your message"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4M4.8 9.2 10 4l5.2 5.2"/></svg></button>
   </form>
+  <dialog id="trust-dialog" closedby="any">
+    <h2>Do you trust this folder?</h2>
+    <pre id="trust-path"></pre>
+    <p>The settings of a project can name programs, and those start with the agent. Say yes to your own projects, and to others only when you know who made them.</p>
+    <form method="dialog"><button>No</button><button value="yes">Yes, I trust it</button></form>
+  </dialog>
   <dialog id="projects-dialog" closedby="any">
     <header><h2>Add a project</h2><button type="button" class="close" aria-label="Close">×</button></header>
     <form id="path-form">

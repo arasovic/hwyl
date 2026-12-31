@@ -14,6 +14,7 @@ run({ cwd, session, isAside, title, model, effort, instructions, env, ask, onSes
 // resolves to { send(prompt), interrupt(), close(), exited }
 ```
 
+- `cwd` is a folder that the user trusts. For `models()` it can also be their home folder.
 - `default` is what the tool uses in that folder when nobody chooses. `efforts` are the levels of thinking a model takes, lowest first. `group` and `note` are optional. Ask the tool for all of this, a list in the code gets old.
 - `model` and `effort` come from that answer, or are undefined. They must also count when a session is resumed.
 - `session` is the id to resume, or undefined for a new one. Report the id with `onSession(id)` as soon as the tool can resume it.

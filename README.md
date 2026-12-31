@@ -39,7 +39,7 @@ You need Node 22.18 or newer and at least one of these agents. [The guide](docs/
 
 ## Safety
 
-Agents that Hwyl starts can read, edit and run commands in your project with your user's rights. They ask you before common commands that push, merge, publish, deploy or delete, and before tools with unknown effects. This list is a seatbelt, and a script can get past it.
+Agents that Hwyl starts can read, edit and run commands in your project with your user's rights. They ask you before common commands that push, merge, publish, deploy or delete, and before tools with unknown effects. This list is a seatbelt, and a script can get past it. The settings of a project can name programs that start with an agent, so Hwyl asks whether you trust a folder before the first agent starts there.
 
 A message from another agent never counts as your approval. The app listens on `127.0.0.1` only and needs a key. [What an agent may do](docs/guide.md#what-an-agent-may-do) has the details.
 

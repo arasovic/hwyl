@@ -54,6 +54,30 @@ async function trade(code) {
 
 const api = (...what) => reach(location, key, ...what)
 
+// For what starts an agent. In a folder that has none yet, the user is asked first.
+async function start(path, value) {
+  try {
+    return await api('POST', path, value())
+  } catch (error) {
+    if (!error.untrusted) throw error
+    if (!(await isTrusting(error.untrusted))) throw new Error('No agent was started, because you do not trust that folder.')
+    await api('POST', 'trust', { path: error.untrusted })
+    // The models were those of the home folder. Now the project has its say, unless the user chose one.
+    offers.clear()
+    return api('POST', path, value())
+  }
+}
+
+// One question after the other, so that a yes counts only for the folder that is shown.
+let lastQuestion = Promise.resolve()
+const isTrusting = path => (lastQuestion = lastQuestion.then(() => {
+  const dialog = at('trust-dialog')
+  at('trust-path').textContent = path
+  dialog.returnValue = ''
+  dialog.showModal()
+  return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes'), { once: true }))
+}))
+
 function showAddress() {
   const address = addressOf(key, here)
   // Browsers limit how often a page may do this.
@@ -639,7 +663,8 @@ async function send(text, to) {
 async function begin(text, to) {
   if (!folder) return refuse('Choose a project first'), false
   const cwd = folder
-  const chat = await attempt(() => api('POST', 'chats', { cwd, team: people().map(({ tool }) => choiceFor(tool)), to, text }))
+  const tools = people().map(({ tool }) => tool)
+  const chat = await attempt(() => start('chats', () => ({ cwd, team: tools.map(tool => choiceFor(tool)), to, text })))
   if (!chat) return false
   localStorage.setItem('folder', cwd)
   chosen.set(chat.id, new Set(chat.to))
@@ -768,12 +793,14 @@ at('aside-composer').addEventListener('submit', async event => {
   const one = helper()
   if (!text || !one) return
   if (state.aside?.isBusy) return void (at('aside-hint').textContent = 'Wait for the answer, or stop it')
-  const { model, effort } = asideSetting(one)
   const chat = here
   const putBack = take(asideArea)
   at('aside-hint').textContent = ''
   try {
-    await api('POST', 'aside', { chat: here, who: one.id, model, effort, text })
+    await start('aside', () => {
+      const { model, effort } = asideSetting(one)
+      return { chat, who: one.id, model, effort, text }
+    })
     await refresh()
     asideArea.scroll.scrollTop = asideArea.scroll.scrollHeight
   } catch (error) {
@@ -970,7 +997,7 @@ async function pick(change) {
 at('model-search').addEventListener('input', drawAgent)
 
 // Adding someone to this chat.
-const drawFresh = () => at('fresh').replaceChildren(...state.tools.map(tool => agentRow(tool, () => bring(choiceFor(tool)))))
+const drawFresh = () => at('fresh').replaceChildren(...state.tools.map(tool => agentRow(tool, () => bring(() => choiceFor(tool)))))
 let others = []
 function drawOthers() {
   const wanted = at('search').value.toLowerCase()
@@ -978,7 +1005,7 @@ function drawOthers() {
   at('others').replaceChildren(
     ...rows.map(({ id, tool, session, title, cwd, at: used, error }) => {
       if (error) return make('li', { textContent: error })
-      const row = button('', () => bring({ id, tool, session }))
+      const row = button('', () => bring(() => ({ id, tool, session })))
       row.append(make('span', { textContent: title || 'untitled' }), make('small', { textContent: [titleOf(tool), used && ago(used), cwd].filter(Boolean).join(' · ') }))
       return make('li', {}, row)
     }),
@@ -986,8 +1013,9 @@ function drawOthers() {
   if (!rows.length) at('others').textContent = 'None found'
 }
 function bring(who) {
+  const chat = here
   at('invite-dialog').close()
-  attempt(() => api('POST', 'members', { chat: here, ...who }))
+  attempt(() => start('members', () => ({ chat, ...who() })))
 }
 at('invite').addEventListener('click', async () => {
   others = []

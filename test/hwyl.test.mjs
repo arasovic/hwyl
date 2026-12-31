@@ -42,6 +42,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
   const { id, method, params, result } = JSON.parse(line)
   if (!method) return waiting(result)
   if (id === undefined) return
+  if (params.cwd) keep('folders', params.cwd)
   if (params.threadId === 'broken') return say({ id, error: { message: 'no such thread' } })
   const value = results[method]?.(params) ?? {}
   if (method === 'model/list') return setTimeout(() => say({ id, result: value }), 1500)
@@ -100,6 +101,7 @@ function moveIn(t) {
   for (const name of ['shop', 'bin']) mkdirSync(at(name), { recursive: true })
   symlinkSync(process.execPath, at('bin', 'node'))
   writeFileSync(at('codex'), CODEX, { mode: 0o755 })
+  write(at('hwyl/trusted.json'), [project])
   const setChats = (...chats) => write(at('chats.json'), chats.map(chat => ({ cwd: project, updatedAt: 1, name: null, preview: '', ...chat })))
   setChats()
   const nowhere = Object.fromEntries(['COPILOT_CLI_PATH', 'DSH_CLI_PATH', 'ANTIGRAVITY_CLI_PATH', 'GROK_CLI_PATH', 'GROK_BUILD_PATH', 'OPENCODE_CLI_PATH'].map(name => [name, at('nowhere')]))
@@ -173,7 +175,7 @@ function moveIn(t) {
     const isAtWork = agent => until(async () => (await state()).members.find(({ id, activity }) => id === agent && activity === 'Running pnpm test'))
     return { server, key, call, api, refuses, state, says, begin, isAtWork }
   }
-  return { at, project, setChats, start, run, tell, said, enter, inbox, nextFor, answer, exchange, serve, queued: () => lines(at('queued')), turns: () => lines(at('turns')) }
+  return { at, project, setChats, start, run, tell, said, enter, inbox, nextFor, answer, exchange, serve, queued: () => lines(at('queued')), turns: () => lines(at('turns')), folders: () => lines(at('folders')) }
 }
 
 describe('Hwyl', { concurrency: 4 }, () => {
@@ -512,6 +514,35 @@ describe('Hwyl', { concurrency: 4 }, () => {
     assert.equal((await second.server.ended).code, 0)
     assert.deepEqual(inbox(agent), [])
     assert.throws(() => process.kill(turns().at(-1).pid, 0))
+  })
+
+  test('nothing of a project runs before the user trusts its folder, and they are asked once', async t => {
+    const { at, project, serve, enter, folders } = moveIn(t)
+    // Hwyl 0.1.1 did not ask. An agent has already worked where its chats are.
+    rmSync(at('hwyl/trusted.json'))
+    write(at('hwyl/page.json'), { port: 1, key: 'old', version: '0.1.1' })
+    write(at('hwyl/chats', '1-old.json'), { id: '1-old', title: 'Old', cwd: at('bin'), createdAt: 1 })
+    const first = await serve()
+    await first.api('POST', 'members', { chat: '1-old', tool: 'codex' })
+    // The user's own session makes a chat in the folder. That is no yes, also when Hwyl starts again and cannot read its list.
+    enter('pi', '1')
+    const { chat } = (await first.state()).members.find(({ tool }) => tool === 'pi')
+    first.server.kill()
+    await first.server.ended
+    writeFileSync(at('hwyl/trusted.json'), '')
+    const { api, call, state, begin } = await serve()
+    // The page shows what each tool offers there.
+    await api('GET', `models?tool=codex&cwd=${project}`)
+    const starting = { chats: { cwd: project, team: [{ tool: 'codex' }], text: 'x' }, members: { chat, tool: 'codex' }, aside: { chat, who: 'codex', text: 'x' } }
+    for (const [path, value] of Object.entries(starting)) assert.equal((await call('POST', '/api/' + path, value)).body.untrusted, project, path)
+    assert.deepEqual([folders().includes(project), (await state()).chats.length], [false, 2])
+    // Each folder counts for itself.
+    const inside = join(project, 'inside')
+    mkdirSync(inside)
+    for (const path of [project, at('bin')]) await api('POST', 'trust', { path })
+    assert.equal((await call('POST', '/api/chats', { ...starting.chats, cwd: inside })).body.untrusted, inside)
+    await begin('Work')
+    assert.ok(folders().includes(project))
   })
 
   test('agents of two chats can talk, and both chats show it', async t => {
