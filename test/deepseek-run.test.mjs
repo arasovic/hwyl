@@ -149,7 +149,10 @@ test('DeepSeek: when it does not load the part of Hwyl that asks, it is not used
 
 test('DeepSeek: the question says what it is about, and nothing gets past it', async () => {
   const titles = []
-  const [agent, other, aside] = await Promise.all([{ ask: ({ title }) => (titles.push(title), true) }, { ask: () => true }, { isAside: true }].map(open))
+  // The user has not answered this one yet when Hwyl goes.
+  const late = { command: 'git push later' }
+  const ask = ({ command, title }) => (titles.push(title), command !== late.command || new Promise(() => {}))
+  const [agent, other, aside] = await Promise.all([{ ask }, { ask: () => true }, { isAside: true }].map(open))
   const call = async (agent, input, how) => (await agent.send('use ' + JSON.stringify(['bash', input, how]))).text
   const push = { command: 'git push', workdir: '/x' }
   const wide = { command: 'touch x', sandbox_permissions: 'danger-full-access' }
@@ -158,7 +161,7 @@ test('DeepSeek: the question says what it is about, and nothing gets past it', a
   assert.deepEqual([await call(agent, { command: 'git push secret' }), await call(aside, { command: 'cat secret' })], ['refused', 'refused'])
   assert.deepEqual(titles, ['DeepSeek wants to run a command in /x', 'DeepSeek wants to leave its sandbox'])
   // Nobody could be asked about these. The last one comes when Hwyl has gone.
-  for (const [input, how] of [[wide, 'without the plugin'], [push, 'stopped'], [push, 'Hwyl goes'], [push]]) assert.equal(await call(agent, input, how), 'refused', how)
+  for (const [input, how] of [[wide, 'without the plugin'], [push, 'stopped'], [late, 'Hwyl goes'], [push]]) assert.equal(await call(agent, input, how), 'refused', how)
   // A plugin that came later allows everything and keeps the one of Hwyl from hearing of it.
   for (const [agent, input] of [[other, push], [aside, { command: 'touch x' }]]) {
     await agent.send('allow all')
