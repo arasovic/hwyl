@@ -173,6 +173,7 @@ test('Copilot: what a rule or its sandbox wants a person for is asked, and a sid
     [['bash', { command: 'cat x' }, { requestSandboxBypass: true }], 'sandbox', 'Copilot wants to leave its sandbox'],
     // The tool of a server. Another server can have one of the same name.
     [['write', { text: 'x' }, { kind: 'mcp', serverName: 'notes' }], 'notes write', 'Copilot wants to use notes write'],
+    [['write', { text: 'x' }, { kind: 'mcp', serverName: 'notes', toolName: null }], undefined, 'Copilot wants to use notes'],
     // A hook of the user.
     [['bash', { command: 'cat x' }, { kind: 'hook' }], 'bash', 'Copilot wants to use bash'],
     // A tool that Hwyl does not know, also when it says that it only writes a file.

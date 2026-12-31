@@ -4,8 +4,9 @@ import { isReading, ONLY_READ } from '../../lib/reading.mjs'
 import { isRisky } from '../../lib/risky.mjs'
 
 export const MARK = 'HWYL_ASKS=1\n'
-// Codex shows nobody what an agent types into a shell that it opened, so the user decides on the shell.
-export const isShell = command => /^\s*(?:(?:exec|command|env)\s+)?(?:\S*\/)?(?:ba|z|da|k|mk|c|tc|fi|pw)?sh(?!\s+--?(?:version|help)\b)(?:\s+-\S+)*\s*$/.test(command)
+// Codex asks nobody about what an agent types into a shell that it opened, so the user decides on the shell. In front of its name
+// can be words such as "env -i A=1".
+export const isShell = command => /^\s*(?!command\s+-[vV])(?:(?=-|\w+=|(?:\S*\/)?(?:exec|command|env)\s)\S+\s+)*"?(?:\$\{?SHELL\}?|(?:\S*\/)?(?:ba|z|da|k|mk|c|tc|fi|pw)?sh)"?(?!\s+--?(?:version|help)\b)(?:\s+(?:-|\d?>&)\S*)*\s*$/.test(command)
 
 const say = output => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...output } }))
 

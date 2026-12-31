@@ -246,6 +246,17 @@ describe('Hwyl', { concurrency: 4 }, () => {
     const { code, out } = await asking.ended
     assert.deepEqual([code, out], [0, 'yes\n'])
 
+    // When the turn that asked is over, nobody may read what its command prints.
+    enter('pi', '1')
+    await run(['who'])
+    const id = `${String(Date.now()).padStart(15, '0')}-user`
+    write(at('hwyl/messages', id + '.json'), { id, at: Date.now(), chat: 'c', chats: ['c'], from: 'user', to: ['pi-1'], text: 'ask Claude' })
+    const left = tell(pi, claude)
+    const last = await nextFor(claude)
+    assert.equal((await run(['reply', id], 'I asked Claude.', pi)).code, 0)
+    answer(last, 'there')
+    assert.deepEqual([(await left).out, (await run(['wait', '--timeout', '0'], '', pi)).out], ['there\n', 'there\n'])
+
     const waiting = tell(pi, claude)
     await nextFor(claude)
     rmSync(at('hwyl/members', `${claude}.json`))
@@ -265,8 +276,10 @@ describe('Hwyl', { concurrency: 4 }, () => {
     const alsoAtC = await nextFor('claude-c')
     await isRefused(b, 'claude-a')
     assert.deepEqual(list(at('hwyl/inbox/claude-a')), [])
-    for (const entry of [atC, alsoAtC, atB]) answer(entry, 'ok')
-    assert.deepEqual((await Promise.all([first, second, third])).map(({ code }) => code), [0, 0, 0])
+    for (const entry of [atC, alsoAtC]) answer(entry, 'ok')
+    const later = await Promise.all([second, third])
+    answer(atB, 'ok')
+    assert.deepEqual([await first, ...later].map(({ code }) => code), [0, 0, 0])
 
     // One that ended waits no more, also when it was killed. Who reads the next answer waits too.
     write(at('hwyl/waits/claude-a/1.json'), { to: ['claude-b'], beat: Date.now() - 60_000 })

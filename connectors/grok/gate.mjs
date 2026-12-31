@@ -23,8 +23,8 @@ const isPlan = (file, cwd) => isInside(file, join(process.env.GROK_HOME || join(
 
 export function toolQuestion(tool, input) {
   // An MCP tool is asked about by its own name, so that "always" covers that one tool. A call without a name gets no "always".
-  const name = (tool === 'use_tool' && input?.tool_name) || tool || 'an unknown tool'
-  return { tool: tool ? name : undefined, title: 'Grok wants to use ' + name, detail: detailOf(JSON.stringify(input ?? {})) }
+  const name = tool === 'use_tool' ? input?.tool_name : tool
+  return { tool: name || undefined, title: 'Grok wants to use ' + (name || 'an unknown tool'), detail: detailOf(JSON.stringify(input ?? {})) }
 }
 
 // A shell command is judged by what it says, an edit by where it goes, and every tool that is not known is asked about.

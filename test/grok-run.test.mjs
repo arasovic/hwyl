@@ -151,7 +151,7 @@ keepsPromises('Grok', {
     ['scheduler_create', 'scheduler_create', { prompt: 'x' }],
     ...guarded.map(file_path => ['write', 'write', { file_path }]),
   ],
-  unread: [['run_terminal_command', { command: ['git', 'push'] }], ['monitor', { script: 'git push' }], [null, { command: 'git push' }]],
+  unread: [['run_terminal_command', { command: ['git', 'push'] }], ['monitor', { script: 'git push' }], [null, { command: 'git push' }], ['use_tool', { name: 'shop__order' }]],
   free: [['run_terminal_command', { command: 'pnpm test' }], ['spawn_subagent', { prompt: 'git push' }], ['write', { file_path: 'new/x' }], ['search_replace', { file_path: join(project, 'x') }], ['hashline_edit', { file_path: 'x' }], ['write', { file_path: join(session, 'plan.md') }]],
   reads: [['read_file', { target_file: 'x' }], ['run_terminal_command', { command: 'git log' }]],
   writes: [['write', { file_path: 'x' }], ['run_terminal_command', { command: 'touch x' }], ['monitor', { command: 'ls' }], ['spawn_subagent', { prompt: 'x' }]],

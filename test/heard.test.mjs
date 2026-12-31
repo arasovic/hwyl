@@ -12,7 +12,7 @@ Date.now = () => now
 const room = await import('../lib/room.mjs')
 
 // Random chats: the user writes, agents work side by side, ask each other, fail, are stopped, and one comes in late. Before each
-// turn this compares what was said with what the agent has read so far.
+// turn this compares what was said with what the agent has read so far. A command that asks can go on when its turn is over.
 function play(seed) {
   let state = seed * 7919 + 1
   const random = count => {
@@ -23,6 +23,7 @@ function play(seed) {
   const known = new Map()
   const taken = new Map()
   const busy = new Map()
+  const asked = new Map()
   function enter(tool, isHosted) {
     const { id } = room.addMember({ tool, session: 's' + seed, chat: chat.id, cwd: home, isHosted, beat: now * 2 })
     known.set(id, new Set())
@@ -69,28 +70,30 @@ function play(seed) {
     known.get(id).add(text)
     // A turn that failed may not have read its prompt, and what a session of the user gets was written before it read the last one.
     if (status === 'answer' && room.findMember(id).isHosted) for (const words of turn.read) taken.get(id).add(words)
-    // Who asked takes the answer while it works, as "hwyl tell" does, or it has stopped waiting.
+    // The command that asked, "hwyl tell", takes the answer, or it has stopped waiting. After its turn nobody reads what it prints.
+    const command = asked.get(turn.entry.id)
+    if (!command || random(3) === 0) return
     const [asker] = turn.entry.reply.to
-    if (!busy.has(asker) || random(3) === 0) return
-    for (const words of [known, taken]) words.get(asker).add(text)
-    room.markRead(asker, turn.entry.answer)
+    if (busy.get(asker)?.entry === command.entry) for (const words of room.findMember(asker).isHosted ? [known, taken] : [known]) words.get(asker).add(text)
+    room.markRead(asker, turn.entry.answer, command.turn)
   }
 
   async function say(from, to) {
     const text = word()
-    await room.post({ from, chat: chat.id, to, text })
+    const { id } = await room.post({ from, chat: chat.id, to, text })
     known.get(from)?.add(text)
+    if (busy.has(from)) asked.set(id, { entry: busy.get(from).entry, turn: room.turnOf(from) })
   }
 
   return async () => {
     for (let step = 0; step < 70; step++) {
       now += random(2000)
       if (step === 30) enter('pi', false)
-      const act = random(10)
+      const act = random(12)
       const all = members()
       if (act < 3) await say(room.USER, random(3) ? [all[random(all.length)]] : all)
-      else if (act < 6) begin()
-      else if (act < 8) end()
+      else if (act < 7) begin()
+      else if (act < 10) end()
       else {
         const [asker] = busy.keys()
         const others = all.filter(({ id }) => id !== asker)
@@ -101,6 +104,22 @@ function play(seed) {
   }
 }
 
-test('no agent misses what was said, or it is told that something is left out, and none hears an answer twice', async () => {
+test('no agent misses what was said, or it is told that something is left out, and one that Hwyl runs hears no answer twice', async () => {
   for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 68]) assert.deepEqual(await play(seed)(), [])
+})
+
+test('a session of the user is told the answer to what it asked from its own window, because nobody may have read it there', async () => {
+  const chat = room.createChat({ cwd: home, title: 'Window' }).id
+  const [pi, claude] = ['pi', 'claude'].map(tool => room.addMember({ tool, session: 'w', chat, cwd: home, beat: now * 2 }))
+  const turn = room.turnOf(pi.id)
+  await room.post({ from: pi.id, chat, to: [claude], text: 'Which port?' })
+  const asked = room.nextFor(claude.id)
+  room.finishEntry(claude.id, asked, { status: 'answer', text: 'It is 4748.' })
+  room.markRead(pi.id, asked.answer, turn)
+  for (const isNew of [true, false]) {
+    await room.post({ from: room.USER, chat, to: [pi], text: 'Go on' })
+    const entry = room.nextFor(pi.id)
+    assert.equal(entry.prompt.includes('It is 4748.'), isNew)
+    room.finishEntry(pi.id, entry, { status: 'answer', text: 'Done' })
+  }
 })

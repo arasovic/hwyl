@@ -128,7 +128,7 @@ keepsPromises('Codex', {
   // Codex names the session of a side chat too, where Hwyl does not listen, see lib/aside.mjs.
   open: ({ onSession, ...options } = {}) => open(options),
   // Nobody sees what it types into a shell.
-  asked: ['git push', 'git checkout .', 'zsh -l', 'exec bash'].map(command => [command, ...shell(command)]),
+  asked: ['git push', 'git checkout .', 'zsh -l', 'env -i A=1 bash'].map(command => [command, ...shell(command)]),
   // The hook refuses these without a question, see below.
   unread: [],
   free: [shell('pnpm test'), ['apply_patch', { path: 'x' }]],

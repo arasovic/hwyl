@@ -108,5 +108,7 @@ test('no agent stays busy for good: a tool that does not start, Stop while it st
   chmodSync(join(home, 'messages'), 0o500)
   await sleep(700)
   chmodSync(join(home, 'messages'), 0o700)
-  assert.equal((await turn.answer()).status, 'aborted')
+  const { id, at } = await turn.answer()
+  // What the others are told goes by its id, so that is as late as the moment of saving.
+  assert.ok(at - Number(id.split('-')[0]) < 500, `${id} ${at}`)
 })

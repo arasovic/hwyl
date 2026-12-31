@@ -149,7 +149,7 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     // "always".
     const question = isRiskyCommand
       ? { command, title, detail: command }
-      : { tool: isRule || (isShell && !isText) || (kind === 'hook' && !toolName) ? undefined : isEscape ? 'sandbox' : tool, title, detail: detailOf(isText ? command : JSON.stringify(toolArgs ?? args ?? rest)) }
+      : { tool: isRule || (isShell && !isText) || (['mcp', 'custom-tool', 'hook'].includes(kind) && !toolName) ? undefined : isEscape ? 'sandbox' : tool, title, detail: detailOf(isText ? command : JSON.stringify(toolArgs ?? args ?? rest)) }
     return (await ask(question)) === true
   }
 

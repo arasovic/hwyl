@@ -99,7 +99,7 @@ Agents that Hwyl starts read, edit and run commands in the project without askin
 
 The first rule knows the common commands. It is a seatbelt, and a script gets past it. For a branch that matters, set up a rule on GitHub, or wherever your project is, that makes no exception for you. Agents push with your account.
 
-Codex agents also ask before they open a shell such as `bash`, because Hwyl does not see what they type into it.
+Codex agents also ask before a command that only opens a shell, such as `bash`, because Hwyl does not see what they type into it.
 
 Start agents only in folders that you trust. The settings of a project can name programs, such as hooks and MCP servers, and those start with the agent, also for a side chat. In their own windows, Claude Code and Codex ask you about a new folder first. They do not when Hwyl starts them, and Codex then notes the folder as trusted.
 

@@ -105,11 +105,12 @@ function standBy(me, ids, chat) {
 
 async function waitFor(me, member, find, seconds) {
   const end = Date.now() + seconds * 1000
+  const turn = room.turnOf(me.id)
   for (;;) {
     // Presence is read first, so an answer written just before the member left is still found.
     const isPresent = !member || room.members().some(({ id }) => id === member.id)
     const found = find(room.unreadAnswers(me.id))
-    if (found) return show(me, found)
+    if (found) return show(me, found, turn)
     if (!isPresent) fail(EXIT.absent, member.label + ' left Hwyl')
     if (Date.now() >= end) fail(EXIT.timeout, 'timeout: no answer yet, nothing is lost. Run: hwyl wait')
     await sleep(POLL_MS)
@@ -121,8 +122,8 @@ function waitForAny(me, seconds) {
   return waitFor(me, undefined, unread => unread[0], seconds)
 }
 
-function show(me, message) {
-  room.markRead(me.id, message.id)
+function show(me, message, turn) {
+  room.markRead(me.id, message.id, turn)
   note(message.status === 'answer' ? `@${message.handle} answered ${message.replyTo}` : `@${message.handle} gave no answer to ${message.replyTo} (${message.status})`)
   out(message.text)
   const left = room.unreadAnswers(me.id).length
