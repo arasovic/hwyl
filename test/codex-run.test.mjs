@@ -46,6 +46,8 @@ function handle({ id, method, params, result, error }) {
   say({ id, result: { turn: { id: 'u1' } } })
   note('turn/started', { turn: { id: 'u1' } })
   process.stdout.write('not json\n')
+  // One that Hwyl cannot work on, as from a newer Codex.
+  note('item/started', { item: { type: 'fileChange' } })
   if (prompt === 'die') {
     process.stderr.write('boom\n', () => process.exit(1))
     return
@@ -187,6 +189,8 @@ test('interrupt aborts the turn, also while a question waits, and the session st
   let asked
   const waiting = new Promise(resolve => { asked = resolve })
   const runner = await open({ ask: () => (asked(), new Promise(() => {})) })
+  // One that a newer Codex sends in another form gets an error. Not caught, it would end Hwyl.
+  assert.equal(JSON.parse((await runner.send(request('item/tool/requestUserInput', {}))).text).code, -32603)
   const early = runner.send('hang')
   runner.interrupt()
   assert.equal((await early).status, 'aborted')

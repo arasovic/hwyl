@@ -147,8 +147,13 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
 
   const serve = async ({ id, method, params }) => {
     if (!Object.hasOwn(answers, method)) return write({ id, error: { code: -32601, message: 'Hwyl does not support ' + method } })
-    const result = await answers[method](params)
-    if (!gone) write({ id, result })
+    // Nobody waits for this, so an error that is not caught here would end Hwyl.
+    try {
+      const result = await answers[method](params)
+      if (!gone) write({ id, result })
+    } catch (error) {
+      write({ id, error: { code: -32603, message: error.message } })
+    }
   }
 
   const notice = (method, params) => {
@@ -176,13 +181,7 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     finish('answer', final?.text ?? '')
   }
 
-  const receive = line => {
-    let message
-    try {
-      message = JSON.parse(line)
-    } catch {
-      return
-    }
+  const receive = message => {
     if (message?.method) return message.id === undefined ? notice(message.method, message.params) : serve(message)
     const request = requests.get(message?.id)
     if (!request) return
@@ -195,7 +194,13 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   child.stdout.setEncoding('utf8').on('data', chunk => {
     const lines = (buffer + chunk).split('\n')
     buffer = lines.pop()
-    lines.forEach(receive)
+    for (const line of lines) {
+      try {
+        receive(JSON.parse(line))
+      } catch {
+        // Not a message Codex meant for us.
+      }
+    }
   })
   child.stderr.setEncoding('utf8').on('data', chunk => {
     stderr = (stderr + chunk).slice(-STDERR_CHARS)

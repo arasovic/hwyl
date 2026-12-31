@@ -56,14 +56,14 @@ for (const [where, { hasHeaders, pack, unpack }] of Object.entries(FRAMINGS)) {
 
   test(`${where}: each answer reaches its request, however the bytes are cut`, async () => {
     const news = []
-    const { child, acp, heard } = start({ onNotification: (...what) => news.push(what) })
+    const { child, acp, heard } = start({ onNotification: (method, params) => news.push([method, { text: params.text }]) })
     const text = 'ü, 你 and 🙂\nand a line'
     const first = acp.request('first', { text })
     assert.deepEqual(await heard(), { jsonrpc: '2.0', id: 1, method: 'first', params: { text } })
     const second = acp.request('second')
     assert.deepEqual(await heard(), { jsonrpc: '2.0', id: 2, method: 'second' })
-    // Two that are nobody's, news, a failure and an answer, all in one piece and then byte by byte.
-    const messages = [{ id: 7, result: 'nobody asked' }, { method: 'news', params: { text } }, { id: 2, error: { code: 5, message: text, data: { text } } }, { id: 1, result: { text } }]
+    // Two that are nobody's, one that Hwyl cannot work on, news, a failure and an answer, all in one piece and then byte by byte.
+    const messages = [{ id: 7, result: 'nobody asked' }, { method: 'news' }, { method: 'news', params: { text } }, { id: 2, error: { code: 5, message: text, data: { text } } }, { id: 1, result: { text } }]
     const bytes = Buffer.from(pack('no JSON') + messages.map(message => pack(JSON.stringify(message))).join(''))
     second.catch(() => {})
     child.stdout.write(bytes)

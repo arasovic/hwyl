@@ -171,13 +171,11 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     const lines = (buffer + chunk).split('\n')
     buffer = lines.pop()
     for (const line of lines) {
-      let event
       try {
-        event = JSON.parse(line)
+        receive(JSON.parse(line))
       } catch {
-        continue
+        // Not a message Pi meant for us.
       }
-      if (event?.type) receive(event)
     }
   })
   child.stderr.setEncoding('utf8')

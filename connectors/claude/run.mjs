@@ -73,6 +73,8 @@ function activity(tool, input = {}) {
 
 export async function run({ cwd, session, isAside, title, model, effort, instructions, env, ask, onSession, onActivity, onEvent }) {
   const id = session ?? randomUUID()
+  // The folder can be renamed or removed while the chat goes on.
+  const usual = realpathSync(cwd)
   const args = [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--permission-prompt-tool', 'stdio', '--permission-mode', 'default', '--disallowedTools=AskUserQuestion',
@@ -117,7 +119,7 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
 
   async function permit(requestId, { tool_name: tool, tool_use_id: use, input, title: heading, description }) {
     if (isAside) return respond(requestId, canAside(tool, input) ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: ONLY_READ })
-    const where = whereOf(folders.get(use), realpathSync(cwd))
+    const where = whereOf(folders.get(use), usual)
     folders.delete(use)
     let isAllowed = WORKS.includes(tool) && !needsUser(tool, input)
     if (!isAllowed) {
@@ -135,7 +137,8 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   }
 
   function control({ request_id, request }) {
-    if (request.subtype === 'can_use_tool') return permit(request_id, request)
+    // Nobody waits for this, so an error that is not caught here would end Hwyl.
+    if (request.subtype === 'can_use_tool') return permit(request_id, request).catch(() => respond(request_id, { behavior: 'deny', message: 'Hwyl could not ask the user.' }))
     if (request.subtype === 'hook_callback') {
       const { tool_name, tool_input, tool_use_id, cwd: folder } = request.input
       // This also holds back what the user's own rules allow.

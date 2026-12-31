@@ -94,6 +94,18 @@ for (const [answer, behavior] of [[true, 'allow'], [false, 'deny']]) {
   })
 }
 
+// An error that nobody catches would end Hwyl, with every other agent in it.
+test('a call goes on when the folder of the chat is gone, and one that Hwyl cannot read is refused', async t => {
+  const project = mkdtempSync(join(tmpdir(), 'claude-gone-'))
+  const agent = await start({ cwd: project })
+  t.after(() => agent.close())
+  rmSync(project, { recursive: true })
+  assert.equal(JSON.parse((await agent.send('tool can_use_tool Bash {"command":"ls"}')).text).behavior, 'allow')
+  // JavaScript cannot make a string of this command.
+  assert.equal(JSON.parse((await agent.send('tool can_use_tool Bash {"command":{"toString":1}}')).text).behavior, 'deny')
+  await assert.rejects(start({ cwd: project }), /ENOENT/)
+})
+
 test('a tool that is not for the work in the project is asked about with all it gets, also when that has a command', async t => {
   const asked = []
   const agent = await start({ ask: async question => (asked.push(question), false) })

@@ -32,6 +32,8 @@ function handle(command) {
   fs.appendFileSync(log, command.message + '\\n')
   say({ id: command.id, type: 'response', success: true, data: { disposition: 'started' } })
   process.stdout.write('not json\\n')
+  // One that Hwyl cannot work on, as from a newer Pi.
+  say({ id: 'state', type: 'response', success: true })
   // As in Pi, the run begins a moment later.
   setTimeout(begin, 20, command.message)
 }
