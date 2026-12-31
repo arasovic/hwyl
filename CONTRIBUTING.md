@@ -32,6 +32,7 @@ A change in `page/` shows when you reload the page. A change in `lib/` or `conne
 | You changed | Run |
 | --- | --- |
 | anything | `npm test` |
+| `connectors/<tool>`, or the tool has a new version | `HWYL_TEST_TOOLS=<tool> npm run test:real` |
 | `connectors/claude` | `claude plugin test connectors/claude` and `./typecheck.sh` |
 | `connectors/claude-card` | `claude plugin test connectors/claude-card` and `./typecheck.sh` |
 | `page/` | look at it in a browser, in light and in dark, and add a picture to the pull request |
@@ -39,9 +40,9 @@ A change in `page/` shows when you reload the page. A change in `lib/` or `conne
 
 `python3 -m http.server 4173 --directory site` serves the site on `http://localhost:4173`. The show plays by itself on the first visit, and later with "Watch it again", or with the first sentence in a narrow window. `?at=open`, `talk`, `test`, `ask` or `end` stops it at that moment.
 
-The Claude Code checks need Claude Code. CI runs all of them, on Linux, and `npm test` also on macOS.
+`npm test` takes seconds, because small stand-ins play the agents. `npm run test:real` starts the agents that you have installed, with a made-up model and in a home folder of its own. It also opens a session of Pi, Codex, Antigravity and OpenCode and brings it into a chat. Neither uses your accounts or your limits. The Grok Build app is in neither, and of the other tools only Pi runs in its own window, so try a change for these by hand.
 
-The tests stand in for the agents with small fakes. They start no real agent and use none of your limits.
+The Claude Code checks need Claude Code. CI runs them on Linux, and `npm test` on Linux and macOS. It does not run `npm run test:real`.
 
 ## Rules
 
