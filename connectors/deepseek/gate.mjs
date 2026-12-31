@@ -21,7 +21,7 @@ function questionOf({ name: tool, arguments: args }) {
   if (typeof command === 'string' && isRisky(command)) return { command, title: 'DeepSeek wants to run a command' + whereOf(args.workdir, process.cwd()), detail: command }
   if (SHELLS.has(tool) ? typeof command === 'string' : SAFE.has(tool)) return
   // A command that Hwyl cannot read gets no "always".
-  return { tool: SHELLS.has(tool) ? undefined : tool, title: 'DeepSeek wants to use ' + tool, detail: detailOf(JSON.stringify(args ?? {})) }
+  return { tool: TYPED.has(tool) && typeof command !== 'string' ? undefined : tool, title: 'DeepSeek wants to use ' + tool, detail: detailOf(JSON.stringify(args ?? {})) }
 }
 
 // The model names a sandbox mode also when it wants no wider one. A wider one needs a yes, which a side chat never gets.

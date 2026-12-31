@@ -21,6 +21,7 @@ run({ cwd, session, isAside, title, model, effort, instructions, env, ask, onSes
 - `instructions` go into the system prompt, next to the user's own.
 - `send` resolves to `{ status, text }`. `status` is `answer` with the final text, or `error` or `aborted` with the reason.
 - `ask({ command } or { tool }, with title and detail)` resolves to true or false. Call it for every command in `lib/risky.mjs` and every tool with unknown effects. `title` names the tool, and with `whereOf()` from the same file the folder of a command that does not run in that of the chat. `detail` shows all of the call. When that can be long, use `detailOf()`, which says how much it leaves out.
+- Answer every request of the tool, also one that you cannot read, because the tool waits until it gets an answer. Ask the user or refuse. A new version of the tool can change what its requests look like.
 - `onActivity(text)` says in a few words what the agent does now.
 - `onEvent(message)` takes what the tool reports, for the transcript. Pass whole steps, and leave out the pieces of a text that is still being written.
 

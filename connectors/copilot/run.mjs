@@ -110,11 +110,12 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     onActivity?.(undefined)
   }
 
-  const listTasks = () => copilot.call('session.tasks.list', { sessionId }).then(({ tasks }) => [...tasks]).catch(() => [])
+  // What still runs, or nothing when Hwyl cannot read the list.
+  const listTasks = () => copilot.call('session.tasks.list', { sessionId }).then(({ tasks }) => tasks.filter(({ status }) => status === 'running')).catch(() => {})
 
   // A command sent to the background outlives the turn, and even Copilot itself.
   async function cancelTasks(since) {
-    const tasks = (await listTasks()).filter(task => task.status === 'running' && !(Date.parse(task.startedAt) < since))
+    const tasks = ((await listTasks()) ?? []).filter(task => !(Date.parse(task.startedAt) < since))
     await Promise.all(tasks.map(({ id }) => copilot.call('session.tasks.cancel', { sessionId, id }).catch(() => {})))
   }
 
@@ -144,10 +145,11 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     if (!isQuestion && (['read', 'write', 'url'].includes(kind) || (kind === 'shell' && isText && !isRiskyCommand))) return true
     const tool = [serverName, toolName].filter(Boolean).join(' ') || kind
     const title = isEscape ? 'Copilot wants to leave its sandbox' : 'Copilot wants to ' + (isRiskyCommand ? 'run a command' : 'use ' + tool)
-    // A rule wants a person each time, and so does a command that Hwyl cannot read. Without a tool the page offers no "always".
+    // A rule wants a person each time, and so does a command or a name that Hwyl cannot read. Without a tool the page offers no
+    // "always".
     const question = isRiskyCommand
       ? { command, title, detail: command }
-      : { tool: isRule || (isShell && !isText) ? undefined : isEscape ? 'sandbox' : tool, title, detail: detailOf(isText ? command : JSON.stringify(toolArgs ?? args ?? rest)) }
+      : { tool: isRule || (isShell && !isText) || (kind === 'hook' && !toolName) ? undefined : isEscape ? 'sandbox' : tool, title, detail: detailOf(isText ? command : JSON.stringify(toolArgs ?? args ?? rest)) }
     return (await ask(question)) === true
   }
 
@@ -174,8 +176,8 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   // ends with the main agent. Agents in the background wake it up again, so those are waited for.
   async function rest(current, isAborted) {
     if (!isAborted && !current.stopped) {
-      const running = (await listTasks()).filter(({ status }) => status === 'running')
-      if (running.some(({ type }) => type === 'agent') || !running.some(({ type }) => type === 'shell')) return
+      const running = await listTasks()
+      if (running && (running.some(({ type }) => type === 'agent') || !running.some(({ type }) => type === 'shell'))) return
     }
     if (turn === current) conclude(isAborted)
   }

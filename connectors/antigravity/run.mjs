@@ -47,7 +47,7 @@ const SANDBOX_NOTE = '- Your sandbox does not let the hwyl command run. Run each
 // A hwyl command that talks in the chat, alone, with a message that the shell takes as it is.
 const HWYL = /^hwyl (?:tell|wait|who|log)(?: +[\w@.-]+)*(?: *<< *'(\w+)')?$/
 // What else a session of Antigravity around Hwyl leaves behind.
-const PARENT_MARKS = /^(ANTIGRAVITY_(AGENT|TRAJECTORY_ID|AGENTAPI_EXE|APP_DATA_DIR|CSRF_TOKEN|LS_ADDRESS|LS_VERSION|SOURCE_METADATA)|AGY_\w+)$/
+const PARENT_MARKS = /^(ANTIGRAVITY_(AGENT|TRAJECTORY_ID|AGENTAPI_EXE|APP_DATA_DIR|CSRF_TOKEN|LS_ADDRESS|LS_VERSION|SOURCE_METADATA)|AGY_(?!LLM_GATEWAY_)\w+)$/
 const ENDED = new Set(['CORTEX_STEP_STATUS_DONE', 'CORTEX_STEP_STATUS_ERROR', 'CORTEX_STEP_STATUS_CANCELED'])
 const WAITING = 'CORTEX_STEP_STATUS_WAITING'
 const PROMPT = 'CORTEX_STEP_TYPE_USER_INPUT'
@@ -184,7 +184,8 @@ async function start({ folder, cwd, env }) {
     const timer = setTimeout(() => listening.reject(new Error('Antigravity did not start in time')), LIMIT_MS)
     await listens.finally(() => clearTimeout(timer))
     const end = Date.now() + SIGN_IN_MS
-    while (!(await call('GetAuthStatus')).authResult?.hasValidAuth) {
+    // With a model gateway of the user's own, the engine needs no sign-in.
+    while (!process.env.AGY_LLM_GATEWAY_URL && !(await call('GetAuthStatus')).authResult?.hasValidAuth) {
       if (Date.now() > end) throw new Error('Antigravity is not signed in. Open the Antigravity app and sign in.')
       await sleep(RETRY_MS)
     }
@@ -199,11 +200,11 @@ async function start({ folder, cwd, env }) {
 
 // The models that Antigravity recommends, and its cheapest one. A model with levels of thinking is one entry here, though
 // the engine has a name for each level.
-export function catalog({ models, groupedModels = {}, agentModelSorts = [], defaultAgentModelId, tieredModelIds = {} }) {
+export function catalog({ models = {}, groupedModels = {}, agentModelSorts = [], defaultAgentModelId, tieredModelIds = {} }) {
   const isUsable = id => !!models[id] && !models[id].disabled
   const familyOf = id => Object.keys(groupedModels).find(family => groupedModels[family].supportedThinkingLevels?.some(level => id === `${family}-${level.thinkingSuffix}`))
   const list = new Map()
-  for (const id of [...(agentModelSorts[0]?.groups?.flatMap(group => group.modelIds) ?? []), ...(tieredModelIds.flashLite ?? [])].filter(isUsable)) {
+  for (const id of [...(agentModelSorts[0]?.groups?.flatMap(group => group.modelIds) ?? Object.keys(models)), ...(tieredModelIds.flashLite ?? [])].filter(isUsable)) {
     const family = familyOf(id)
     if (!family) list.set(id, { id, name: models[id].displayName ?? id, efforts: [] })
     else {
@@ -213,17 +214,18 @@ export function catalog({ models, groupedModels = {}, agentModelSorts = [], defa
     }
   }
   const family = familyOf(defaultAgentModelId)
-  return { default: family ? { model: family, effort: defaultAgentModelId.slice(family.length + 1) } : { model: defaultAgentModelId }, models: [...list.values()] }
+  return { default: family ? { model: family, effort: defaultAgentModelId.slice(family.length + 1) } : { model: defaultAgentModelId ?? [...list.keys()][0] }, models: [...list.values()] }
 }
 
 // The engine's name for a model at a level of thinking. `kept` is the one the conversation used last.
 function engineModel(available, { model, effort }, kept) {
   if (!model && !effort && kept) return kept
   const { default: usual, models } = catalog(available)
+  if (!models.length) throw new Error('Antigravity offers no model.')
   const named = kept && Object.keys(available.models).find(id => available.models[id].model === kept)
   const wanted = model ?? models.find(other => named === other.id || other.efforts.some(level => named === `${other.id}-${level}`))?.id ?? usual.model
   const efforts = models.find(other => other.id === wanted)?.efforts ?? []
-  const level = [effort, usual.model === wanted ? usual.effort : 'medium', efforts[0]].find(level => efforts.includes(level))
+  const level = [effort, (usual.model === wanted && usual.effort) || 'medium', efforts[0]].find(level => efforts.includes(level))
   const found = available.models[level ? `${wanted}-${level}` : wanted]
   if (!found || found.disabled) throw new Error(`Antigravity does not offer ${wanted}. Choose another model.`)
   return found.model
@@ -282,7 +284,8 @@ function questionOf(tool, { resource = {}, actionDescription }, cwd) {
   const name = action === 'mcp' ? target : (tool.name ?? action)
   const wants = action === 'write_file' ? 'Antigravity wants to change a file outside the project, or one that can run programs' : `Antigravity wants to use ${name}`
   // A command that Hwyl cannot read gets no "always".
-  return { tool: tool.name === 'run_command' && typeof words !== 'string' ? undefined : name, title: wants, detail: detailOf([actionDescription, target, tool.argumentsJson].filter(Boolean).join('\n')) }
+  const isUnread = typeof words !== 'string' && (tool.name in TYPED || action === 'command' || action === 'unsandboxed')
+  return { tool: isUnread ? undefined : name, title: wants, detail: detailOf([actionDescription, target, tool.argumentsJson].filter(Boolean).join('\n')) }
 }
 
 // In a side chat only what reads gets a yes. The gate refuses the rest before it gets here.
@@ -456,7 +459,7 @@ export async function run({ cwd, session, isAside, model, effort, instructions, 
     try {
       const { tasks = [] } = await engine.call('ListBackgroundTasks')
       for (const { conversationId, task } of tasks) {
-        const index = task.stepIndex ?? 0
+        const index = task?.stepIndex ?? 0
         if (ids.includes(conversationId) && (conversationId !== cascadeId || index >= current.baseline)) {
           await engine.call('CancelCascadeSteps', { cascadeId: conversationId, stepIndices: [index] }).catch(() => {})
         }

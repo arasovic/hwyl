@@ -8,6 +8,9 @@ const ITEM = /^\s*([-*+•]|\d{1,3}[.)])\s+(\S.*)$/
 const TABLE_LINE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
 const INLINE = /(`[^`\n]+`|\*\*(?=\S).+?(?<=\S)\*\*|(?<![\w*])\*(?=[^\s*])[^*\n]*(?<=[^\s*])\*(?![\w*])|\[[^\]\n]+\]\([^)\s]+\)|https?:\/\/[^\s<>)\]]*[^\s<>)\].,;:!?'"*])/
 
+// A browser cannot draw thousands of quotes in each other. What is deeper than this is plain text.
+const LEVELS = 20
+
 const isBlank = line => !line.trim()
 const indentOf = line => /^\s*/.exec(line)[0].replaceAll('\t', '    ').length
 const outdent = (line, columns) => line.replace(new RegExp('^\\s{0,' + columns + '}'), '')
@@ -17,7 +20,7 @@ const isNumber = marker => /\d/.test(marker)
 // A sentence that wraps before "12. May" is no list.
 const endsText = line => FENCE.test(line) || HEADING.test(line) || QUOTE.test(line) || RULE.test(line) || /^\s*([-*+•]|1[.)])\s+\S/.test(line)
 
-function readList(lines, start) {
+function readList(lines, start, level) {
   const indent = indentOf(lines[start])
   const [, first] = ITEM.exec(lines[start])
   const isNext = line => line !== undefined && ITEM.test(line) && !RULE.test(line) && indentOf(line) === indent && isNumber(ITEM.exec(line)[1]) === isNumber(first)
@@ -32,14 +35,14 @@ function readList(lines, start) {
       if (next === undefined || indentOf(next) <= indent) break
       own.push(outdent(lines[i], column))
     }
-    items.push(readBlocks(own))
+    items.push(readBlocks(own, level + 1))
     const next = lines.findIndex((line, at) => at >= i && !isBlank(line))
     if (isNext(lines[next])) i = next
   }
   return [{ type: 'list', isNumbered: isNumber(first), start: parseInt(first) || 1, items }, i]
 }
 
-function readBlock(lines, i) {
+function readBlock(lines, i, level) {
   const line = lines[i]
   const fence = FENCE.exec(line)?.[1]
   if (fence) {
@@ -49,14 +52,14 @@ function readBlock(lines, i) {
   }
   if (HEADING.test(line)) return [{ type: 'heading', text: HEADING.exec(line)[1] }, i + 1]
   if (RULE.test(line)) return [{ type: 'rule' }, i + 1]
-  if (ITEM.test(line)) return readList(lines, i)
+  if (ITEM.test(line)) return readList(lines, i, level)
   const until = isEnd => {
     const length = lines.slice(i + 1).findIndex(isEnd)
     return length < 0 ? lines.length : i + 1 + length
   }
   if (QUOTE.test(line)) {
     const end = until(other => !QUOTE.test(other))
-    return [{ type: 'quote', blocks: readBlocks(lines.slice(i, end).map(other => other.replace(QUOTE, ''))) }, end]
+    return [{ type: 'quote', blocks: readBlocks(lines.slice(i, end).map(other => other.replace(QUOTE, '')), level + 1) }, end]
   }
   if (isTable(line, lines[i + 1])) {
     const end = until(other => !other.includes('|'))
@@ -66,14 +69,15 @@ function readBlock(lines, i) {
   return [{ type: 'text', text: lines.slice(i, end).join('\n').trim() }, end]
 }
 
-function readBlocks(lines) {
+function readBlocks(lines, level = 0) {
+  if (level > LEVELS) return [{ type: 'text', text: lines.join('\n').trim() }]
   const blocks = []
   for (let i = 0; i < lines.length; ) {
     if (isBlank(lines[i])) {
       i++
       continue
     }
-    const [block, next] = readBlock(lines, i)
+    const [block, next] = readBlock(lines, i, level)
     blocks.push(block)
     i = next
   }

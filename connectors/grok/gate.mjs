@@ -22,9 +22,9 @@ const GUARDED = /^(\.git|\.grok|\.claude|\.cursor|\.mcp\.json)$/i
 const isPlan = (file, cwd) => isInside(file, join(process.env.GROK_HOME || join(homedir(), '.grok'), 'sessions'), cwd) && basename(file) === 'plan.md'
 
 export function toolQuestion(tool, input) {
-  // An MCP tool is asked about by its own name, so that "always" covers that one tool.
+  // An MCP tool is asked about by its own name, so that "always" covers that one tool. A call without a name gets no "always".
   const name = (tool === 'use_tool' && input?.tool_name) || tool || 'an unknown tool'
-  return { tool: name, title: 'Grok wants to use ' + name, detail: detailOf(JSON.stringify(input ?? {})) }
+  return { tool: tool ? name : undefined, title: 'Grok wants to use ' + name, detail: detailOf(JSON.stringify(input ?? {})) }
 }
 
 // A shell command is judged by what it says, an edit by where it goes, and every tool that is not known is asked about.

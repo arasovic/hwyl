@@ -7,7 +7,7 @@ import { cleanEnv } from '../../lib/marks.mjs'
 import { isReading } from '../../lib/reading.mjs'
 import { isRisky, whereOf } from '../../lib/risky.mjs'
 import { codex, START } from './codex.mjs'
-import { MARK } from './hook.mjs'
+import { isShell, MARK } from './hook.mjs'
 
 // What else a session of Codex around Hwyl leaves behind.
 const PARENT_MARKS = /^CODEX_(SANDBOX\w*|INTERNAL_ORIGINATOR_OVERRIDE|APP_TOOLS_PIPE_PATH|MCP_PARENT_\w+)$/
@@ -111,13 +111,16 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   }
 
   const answers = {
-    'item/commandExecution/requestApproval': async ({ command, cwd: folder, commandActions, reason, networkApprovalContext }) => {
+    'item/commandExecution/requestApproval': async request => {
+      const { command, cwd: folder, commandActions, reason, networkApprovalContext } = request
       const script = command ? unwrap(command) : undefined
       if (isAside) return { decision: !networkApprovalContext && script && isReading(script) ? 'accept' : 'decline' }
       const texts = [command, script, ...(commandActions ?? []).map(action => action.command)]
-      if (command && !networkApprovalContext && !texts.some(text => text && isRisky(text))) return { decision: 'accept' }
-      const detail = [networkApprovalContext && 'Network access to ' + networkApprovalContext.host, script || reason].filter(Boolean).join('\n')
-      const yes = await allowed({ command: script, title: networkApprovalContext ? 'Codex wants to use the network' : 'Codex wants to run a command' + whereOf(folder, cwd), detail })
+      if (command && !networkApprovalContext && !texts.some(text => text && (isRisky(text) || isShell(text)))) return { decision: 'accept' }
+      const detail = [networkApprovalContext && 'Network access to ' + networkApprovalContext.host, script || reason].filter(Boolean).join('\n') || JSON.stringify(request)
+      const where = whereOf(folder, cwd)
+      const wants = isShell(script) ? `open a shell${where}, and Hwyl does not see what it types there` : 'run a command' + where
+      const yes = await allowed({ command: script, title: 'Codex wants to ' + (networkApprovalContext ? 'use the network' : wants), detail })
       return { decision: yes ? 'accept' : 'decline' }
     },
     'item/fileChange/requestApproval': () => ({ decision: isAside ? 'decline' : 'accept' }),

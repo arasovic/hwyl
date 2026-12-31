@@ -48,7 +48,8 @@ async function decide() {
   }
   const app = { decision: 'force_ask', reason: 'This chat is in Hwyl, so this waits for your OK' }
   const answers = {
-    // The user said yes on the page, so the app does not ask the same again. Their own rules in the app still count.
+    // The user said yes on the page, so the app need not ask the same again. Their own rules in the app still count, and it can
+    // still ask whether a command may leave its sandbox.
     yes: { decision: 'auto_approve' },
     no: { decision: 'deny', reason: 'The user did not allow this on the Hwyl page. Do not look for another way.' },
     app,

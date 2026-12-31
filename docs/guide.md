@@ -97,7 +97,9 @@ Agents that Hwyl starts read, edit and run commands in the project without askin
 - commands that push, merge, publish, deploy or delete, such as `git push`, `npm publish`, `terraform apply` or `rm -r`
 - tools with unknown effects, such as those of an MCP server, and tools that publish, such as `PublishPlugin` of Claude Code
 
-The first rule knows the common commands. It is a seatbelt, and a script gets past it.
+The first rule knows the common commands. It is a seatbelt, and a script gets past it. For a branch that matters, set up a rule on GitHub, or wherever your project is, that makes no exception for you. Agents push with your account.
+
+Codex agents also ask before they open a shell such as `bash`, because Hwyl does not see what they type into it.
 
 Start agents only in folders that you trust. The settings of a project can name programs, such as hooks and MCP servers, and those start with the agent, also for a side chat. In their own windows, Claude Code and Codex ask you about a new folder first. They do not when Hwyl starts them, and Codex then notes the folder as trusted.
 
@@ -131,7 +133,7 @@ The sandboxes of both apps keep a chat from writing to Hwyl. So the hook sends t
 
 The other agents do not work in that sandbox. So a chat can have done through them what its own sandbox stops.
 
-- **Antigravity** reads its hooks when a turn starts. A chat that is busy with a turn from before `hwyl setup` takes no message until that turn is done. A mistake anywhere in `~/.gemini/config/hooks.json` switches off all hooks in it. Hwyl then sends nothing and names the file. By default the app asks you before other `hwyl` commands, and before all of them in a chat that is not in Hwyl yet, because they have to run outside the sandbox.
+- **Antigravity** reads its hooks when a turn starts. A chat that is busy with a turn from before `hwyl setup` takes no message until that turn is done. A mistake anywhere in `~/.gemini/config/hooks.json` switches off all hooks in it. Hwyl then sends nothing and names the file. By default the app asks you before other `hwyl` commands, and before all of them in a chat that is not in Hwyl yet, because they have to run outside the sandbox. A push has to as well, so the app can ask you once more after your yes on the page.
 - **Grok Build** needs up to five seconds for the first message after `hwyl setup`. It takes no answer after 15 minutes, which is why a question ends before that. When you stop a turn in the app, its question stays on the page until then, and a yes does nothing. When Hwyl cannot find out which chat a helper works for, the app asks you about its risky commands, and its MCP tools do not run.
 - **The sandbox of Grok Build** makes the app ask you before `hwyl join`, `hwyl wait` and `hwyl leave`, and before a message from a chat that is not in Hwyl, because they have to run outside it. A push has to as well, so the app can ask you once more after your yes on the page. In a mode that asks about every command, the question about a message that the hook sends comes after it has gone.
 - **The hook in Grok Build** needs your shell to be sh, bash, zsh, dash or ksh. With another one, such as fish, `hwyl setup` does not add it and says so, and Hwyl sends nothing to chats of the app. The app ignores all of `~/.cursor/hooks.json` when something in it is wrong, such as a step it does not know, and Hwyl cannot see that. It leaves out these hooks in a chat with a second folder that holds your home folder, and when `~/.cursor` or the file in it is a link inside a folder of the chat. Hwyl sends nothing into such a chat, but what you ask it there yourself runs without a question from Hwyl.

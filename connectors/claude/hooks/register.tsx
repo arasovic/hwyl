@@ -17,7 +17,7 @@ export const DENY =
 
 // A plugin cannot load files from outside its folder, so this is a copy of lib/risky.mjs. A test compares them.
 const RISKY = [
-  /\bgit(?:\s+(?:-[Cc]|--git-dir|--work-tree|--namespace)\s+(?:"[^"]*"|'[^']*'|[^\s"'])+|\s+--?[\w-]+(?:=\S+)?){0,20}\s+(?:(?:subtree|lfs)\s+)?push\b/,
+  /\bgit(?:\s+(?:-[Cc]|--git-dir|--work-tree|--namespace)\s+(?:"[^"]*"|'[^']*'|[^\s"'])+|\s+(?!(?:-[Cc]|--git-dir|--work-tree|--namespace)\s)-[\w-]+(?:=\S+)?){0,20}\s+(?:(?:subtree|lfs)\s+)?push\b/,
   /\b(?:gh|glab)(?:\s+(?:-R|--repo)[\s=]\S+){0,3}\s+(?:(?:[\w-]+\s+)?(?:merge|delete)|release\s+(?:create|edit|upload)|workflow\s+run|gist\s+create|repo\s+(?:create|edit|archive|rename))\b/,
   /\bgh\s+api\b(?:"[^"]*"|'[^']*'|[^|;&"']){0,300}?\s(?:-X|--method)[\s=]*(?:DELETE|PUT|POST|PATCH)\b/i,
   // With a field and no method, "gh api" sends a POST.

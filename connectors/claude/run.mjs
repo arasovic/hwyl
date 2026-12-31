@@ -45,14 +45,15 @@ export async function models({ cwd }) {
 
 // Every command and every tool from outside, whatever the user's allow rules say. Also a command that Hwyl cannot read. "Monitor"
 // can do without one, when it listens to a web socket.
-const runsUnread = (tool, input) => (tool === 'Bash' || (tool === 'Monitor' && !input.ws)) && typeof input.command !== 'string'
+const SHELLS = ['Bash', 'PowerShell', 'Monitor']
+const runsUnread = (tool, input) => SHELLS.includes(tool) && !(tool === 'Monitor' && input.ws) && typeof input.command !== 'string'
 const needsUser = (tool, input) => tool.startsWith('mcp__') || runsUnread(tool, input) || isRisky(String(input.command ?? ''))
 
 // In a side chat only these run. The others stay in the list of tools, because another list makes Claude read the whole conversation again.
 const READS = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch', 'ToolSearch']
 const canAside = (tool, input) => READS.includes(tool) || (tool === 'Bash' && !input?.run_in_background && isReading(input?.command))
 // The work that a chat is there for. When Claude Code asks about another of its tools, the user answers: some publish, or start
-// an agent somewhere else.
+// an agent somewhere else, and the list of risky commands does not know the words of PowerShell.
 const WORKS = [...READS, 'Bash', 'Monitor', 'Edit', 'Write', 'NotebookEdit', 'Agent', 'Task', 'Skill', 'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree']
 
 function activity(tool, input = {}) {
@@ -127,11 +128,11 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     if (!isAllowed) {
       if (!tool || !input) throw new Error('nothing to show the user')
       asking.add(requestId)
-      // What another tool does with a field of this name is not known.
-      const command = WORKS.includes(tool) && typeof input.command === 'string' ? input.command : undefined
-      const question = command
-        ? { command, title: (heading ?? 'Claude wants to run a command') + where, detail: command }
-        : { tool: WORKS.includes(tool) ? undefined : tool, title: `Claude wants to use ${tool}`, detail: [JSON.stringify(input), heading, description].filter(Boolean).join('\n') }
+      // What another tool does with a field of this name is not known. An "always" for PowerShell does not cover a push.
+      const isCommand = SHELLS.includes(tool) && needsUser(tool, input)
+      const question = isCommand && typeof input.command === 'string'
+        ? { command: input.command, title: (heading ?? 'Claude wants to run a command') + where, detail: input.command }
+        : { tool: isCommand ? undefined : tool, title: `Claude wants to use ${tool}`, detail: [JSON.stringify(input), heading, description].filter(Boolean).join('\n') }
       isAllowed = await Promise.resolve().then(() => ask(question)).catch(() => false)
       // Withdrawn while the user was deciding.
       if (!asking.delete(requestId)) return
