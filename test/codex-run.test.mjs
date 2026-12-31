@@ -31,7 +31,7 @@ function handle({ id, method, params, result, error }) {
     const command = JSON.parse(/command=("(?:[^"\\]|\\.)*")/.exec(process.argv[4])[1])
     return say({ id, result: { data: [{ hooks: process.env.NO_HOOKS ? [] : [{ key: 'ours', source: 'sessionFlags', command, currentHash: 'h1' }] }] } })
   }
-  if (method === 'config/read') return say({ id, result: { config: { developer_instructions: 'mine', mcp_servers: { probe: { tools: { x: {} } } } } } })
+  if (method === 'config/read') return say({ id, result: { config: { developer_instructions: 'mine', mcp_servers: { probe: { tools: { x: {} } }, 'a.b': { tools: { 'files.read': { approval_mode: 'approve' } } }, off: null }, apps: { _default: {}, mail: {} } } } })
   if (method === 'thread/resume' && params.threadId !== 't1') return say({ id, error: { message: 'no such thread' } })
   if (['thread/start', 'thread/resume', 'thread/fork'].includes(method)) {
     opened = { method, params }
@@ -123,7 +123,10 @@ test('a new session and a resumed one get the same policy', async () => {
     assert.equal(params.approvalPolicy, 'untrusted')
     assert.equal(params.developerInstructions, 'mine\n\nextra')
     assert.equal(params.config['shell_environment_policy.set.HWYL_ME'], 'codex')
-    assert.equal(params.config['mcp_servers.probe.tools.x.approval_mode'], 'prompt')
+    // As tables: Codex splits a name with dots, and then the setting misses the tool.
+    const asks = (tools = {}) => ({ default_tools_approval_mode: 'prompt', tools })
+    assert.deepEqual(params.config.mcp_servers, { probe: asks({ x: { approval_mode: 'prompt' } }), 'a.b': asks({ 'files.read': { approval_mode: 'prompt' } }) })
+    assert.deepEqual(params.config.apps, { _default: { default_tools_approval_mode: 'prompt' }, mail: asks() })
     assert.deepEqual(params.config['hooks.state'], { ours: { trusted_hash: 'h1' } })
     assert.deepEqual(env, ['codex', null])
     await runner.close()
@@ -177,10 +180,17 @@ test('only risky commands are asked, answered yes and no', async () => {
 
 test('tool calls are asked and other requests are answered', async () => {
   const runner = await open({ yes: true })
-  const approval = { serverName: 'probe', message: 'Allow?', _meta: { codex_approval_kind: 'mcp_tool_call' } }
-  assert.match((await runner.send(request('mcpServer/elicitation/request', approval))).text, /"accept"/)
-  assert.equal(runner.seen.questions[0].tool, 'probe')
+  // Two calls of a server can wait at once, so only the question itself says which tool it is about. An older Codex does not name
+  // it there, and then the page offers no "always".
+  for (const [tool_name, tool, title] of [['x', 'probe x', 'Codex wants to use probe x'], [undefined, undefined, 'Codex wants to use probe']]) {
+    const approval = { serverName: 'probe', message: 'Allow?', _meta: { codex_approval_kind: 'mcp_tool_call', tool_name } }
+    assert.match((await runner.send(request('mcpServer/elicitation/request', approval))).text, /"accept"/)
+    const question = runner.seen.questions.pop()
+    assert.deepEqual([question.tool, question.title], [tool, title])
+  }
   assert.match((await runner.send(request('item/tool/requestUserInput', { questions: [{ id: 'a' }] }))).text, /final message/)
+  // One that a newer Codex sends in another form gets an error. Not caught, it would end Hwyl.
+  assert.equal(JSON.parse((await runner.send(request('item/tool/requestUserInput', {}))).text).code, -32603)
   assert.match((await runner.send(request('unknown/request', {}))).text, /does not support/)
   await runner.close()
 })
@@ -189,8 +199,6 @@ test('interrupt aborts the turn, also while a question waits, and the session st
   let asked
   const waiting = new Promise(resolve => { asked = resolve })
   const runner = await open({ ask: () => (asked(), new Promise(() => {})) })
-  // One that a newer Codex sends in another form gets an error. Not caught, it would end Hwyl.
-  assert.equal(JSON.parse((await runner.send(request('item/tool/requestUserInput', {}))).text).code, -32603)
   const early = runner.send('hang')
   runner.interrupt()
   assert.equal((await early).status, 'aborted')

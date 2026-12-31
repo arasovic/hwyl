@@ -68,9 +68,9 @@ test('while Pi works for another agent, a command that needs the OK of the user 
   for (const [isUser, answer] of [[true, undefined], [false, { block: true, reason: DENY }]]) {
     writeFileSync(join(inbox, '1.json'), JSON.stringify({ id: '1', isUser, prompt: 'Push it', reply: {} }))
     t.mock.timers.tick(1000)
-    for (const command of ['git push', 'git push && ' + TELL]) {
+    for (const [command, shell] of [['git push'], ['git push', 'powershell'], ['git push && ' + TELL]]) {
       pi.user.yes = true
-      assert.deepEqual(await pi.run(command), answer)
+      assert.deepEqual(await pi.run(command, shell), answer)
     }
     assert.equal(await pi.run('ls'), undefined)
     pi.on.agent_settled({})

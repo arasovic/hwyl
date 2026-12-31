@@ -99,6 +99,8 @@ Agents that Hwyl starts read, edit and run commands in the project without askin
 
 The first rule knows the common commands. It is a seatbelt, and a script gets past it.
 
+Start agents only in folders that you trust. The settings of a project can name programs, such as hooks and MCP servers, and those start with the agent, also for a side chat. In their own windows, Claude Code and Codex ask you about a new folder first. They do not when Hwyl starts them, and Codex then notes the folder as trusted.
+
 Antigravity, Grok Build and OpenCode agents also ask before they change a file outside the project, or one in `.git`, which can make git run a program. For the same reason they ask about the settings in the project that they read: Antigravity about `.agents`, OpenCode about `.opencode` and `opencode.json`, and Grok Build about `.grok`, `.claude`, `.cursor` and `.mcp.json`. A file or folder that one of these only links to counts too.
 
 What your OpenCode settings deny stays denied, also after your yes. What they would only ask about runs without a question, unless it is named above. When they ask about folders outside the project (`external_directory`), a command that works in such a folder and does more than read waits for your OK too. Always allow here ends these questions for that agent. A command that only names a file outside, such as `cp a ../b`, is not asked about.

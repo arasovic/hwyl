@@ -170,7 +170,7 @@ export default function (pi: ExtensionAPI) {
   })
 
   pi.on('tool_call', async (event, ctx) => {
-    if (event.toolName !== 'bash') return
+    if (event.toolName !== 'bash' && event.toolName !== 'powershell') return
     const command = String(event.input.command)
     if (isGuarded && isRisky(command)) return { block: true, reason: DENY }
     // Pi itself asks about no command. Only a session in a window has somebody to ask, and one that Hwyl started has none.

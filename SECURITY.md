@@ -16,7 +16,7 @@ On Linux, the browser gets the address of the page as an argument, which other u
 
 Once Hwyl is closed, a program of another user can take its port. A tab that is still open gives that program nothing. But if you load the page again, you get the page of that program, and your browser can go on showing it when Hwyl is back. So come back with `hwyl open`, not with the reload button. Did you load the page while Hwyl was closed, and saw something else than the error of your browser? Then delete the data of `127.0.0.1` in your browser before you open Hwyl.
 
-Agents run with your user's rights. The list of commands they ask about is a seatbelt, and the README says so. A command that is missing from the list is a normal bug, and an open issue is the right place for it.
+Agents run with your user's rights. The settings of a project can name programs that start with them, so start agents only in folders that you trust. The list of commands they ask about is a seatbelt, and the README says so. A command that is missing from the list is a normal bug, and an open issue is the right place for it.
 
 ## Supported versions
 

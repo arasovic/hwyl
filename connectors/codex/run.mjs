@@ -64,24 +64,18 @@ function activity(item) {
 }
 
 // Every MCP and app tool must reach ask, also those the user's settings approve in advance.
-function promptForTools(config) {
-  const overrides = { 'apps._default.default_tools_approval_mode': 'prompt' }
-  for (const [table, entries] of [['mcp_servers', config.mcp_servers], ['apps', config.apps]]) {
-    for (const [name, entry] of Object.entries(entries ?? {})) {
-      if (name === '_default' || !entry) continue
-      const path = table + '.' + name
-      overrides[path + '.default_tools_approval_mode'] = 'prompt'
-      for (const tool of Object.keys(entry.tools ?? {})) overrides[path + '.tools.' + tool + '.approval_mode'] = 'prompt'
-    }
-  }
-  return overrides
+function promptForTools({ mcp_servers, apps }) {
+  const ask = { default_tools_approval_mode: 'prompt' }
+  const asking = entries => Object.fromEntries(Object.entries(entries ?? {}).filter(([, entry]) => entry)
+    .map(([name, { tools }]) => [name, { ...ask, tools: Object.fromEntries(Object.keys(tools ?? {}).map(tool => [tool, { approval_mode: 'prompt' }])) }]))
+  // As tables, because Codex splits a name such as "files.read" at its dots.
+  return { mcp_servers: asking(mcp_servers), apps: { ...asking(apps), _default: ask } }
 }
 
 export async function run({ cwd, session, isAside, title, model, effort, instructions, env = {}, ask, onSession, onActivity, onEvent }) {
   const command = HOOK + (isAside ? ' aside' : ' run')
   const child = spawn(codex, ['app-server', '-c', settingOf(command)], { cwd, env: { ...cleanEnv(PARENT_MARKS), ...env } })
   const requests = new Map()
-  const tools = new Map()
   let lastId = 0
   let threadId
   let turn
@@ -134,9 +128,10 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     },
     'mcpServer/elicitation/request': async ({ serverName, message, _meta }) => {
       if (_meta?.codex_approval_kind !== 'mcp_tool_call') return { action: 'decline', content: null, _meta: null }
-      const tool = tools.get(serverName) ?? serverName
+      // An older Codex does not name the tool here. Then the page offers no "always".
+      const tool = _meta.tool_name && serverName + ' ' + _meta.tool_name
       const detail = message + '\n' + JSON.stringify(_meta.tool_params ?? {})
-      const yes = await allowed({ tool, title: 'Codex wants to use ' + tool, detail })
+      const yes = await allowed({ tool, title: 'Codex wants to use ' + (tool ?? serverName), detail })
       return { action: yes ? 'accept' : 'decline', content: yes ? {} : null, _meta: null }
     },
     'item/tool/requestUserInput': ({ questions }) => ({
@@ -165,7 +160,6 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
       if (title && !session) call('thread/name/set', { threadId, name: title }).catch(() => {})
     }
     if (method === 'item/started') {
-      if (params.item.type === 'mcpToolCall') tools.set(params.item.server, params.item.tool)
       if (params.item.type === 'commandExecution') turn?.commands.add(params.item.id)
       onActivity?.(activity(params.item)?.slice(0, 40))
     }
