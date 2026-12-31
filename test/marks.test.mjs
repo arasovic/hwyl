@@ -44,7 +44,7 @@ Object.assign(process.env, { HOME: root, HWYL_HOME: join(root, 'hwyl'), FAKE_LOG
 const { tools } = await import('../lib/tools.mjs')
 
 test('every tool has the name of its session id in lib/marks.mjs', () => {
-  assert.deepEqual(Object.keys(SESSION_IDS).sort(), Object.keys(tools).sort())
+  assert.deepEqual([...new Set(SESSION_IDS.map(([tool]) => tool))].sort(), Object.keys(tools).sort())
 })
 
 for (const [tool, { run, models }] of Object.entries(tools)) {

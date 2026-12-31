@@ -148,7 +148,8 @@ async function turn(id, prompt) {
   if (text === 'policy') {
     forms.set(id, [{ id: newId('frm') }])
     const { source } = await call(id, 'shell', { command: 'cd src && ls' })
-    const replies = await Promise.all([{ resources: ['git push'] }, { resources: ['ls'], source }].map(asked => new Promise(resolve => {
+    // The last one is in a form that Hwyl does not know, as from a newer OpenCode.
+    const replies = await Promise.all([{ resources: ['git push'] }, { resources: ['ls'], source }, {}].map(asked => new Promise(resolve => {
       const request = newId('per')
       pending.set(request, { id: request, sessionID: id, action: 'shell', ...asked, resolve })
     })))
@@ -278,7 +279,7 @@ function handle(method, url, input, reply) {
     if (!sub) return data([...pending.values()].filter(request => request.sessionID === id).map(({ resolve, ...request }) => request))
     const request = pending.get(sub)
     pending.delete(sub)
-    log({ reply: request.resources[0], decision: input.decision })
+    log({ reply: request.resources?.[0], decision: input.decision })
     request.resolve(input.decision)
     return reply(204)
   }
@@ -408,6 +409,8 @@ test('what needs the user is the risky command, the tool of a server and the edi
     assert.equal(asked('shell', { command: 'git push', ...elsewhere }).command, 'git push')
   }
   assert.equal(asked('shell', { command: 'ls', workdir: 'src' }), undefined)
+  // This one cannot be read. Without a tool the page offers no "always".
+  assert.equal(asked('shell', { script: 'git push' }).tool, undefined)
   // The same command can do something else in another place, so the question names that.
   for (const [where, title] of [[{}, ''], [{ workdir: project }, ''], [{ workdir: 'src' }, ' in src'], [{ machine: 'other' }, ' on other'], [{ machine: 'other', workdir: '/x' }, ' on other in /x']]) {
     assert.equal(asked('shell', { command: 'git push', ...where }).title, 'OpenCode wants to run a command' + title)
@@ -630,7 +633,7 @@ test('a question that the settings of the user insist on reaches the user, and a
   for (const yes of [true, false]) {
     clear()
     const runner = await open({ yes })
-    assert.equal((await runner.send('policy')).text, yes ? 'once once' : 'reject reject')
+    assert.equal((await runner.send('policy')).text, yes ? 'once once reject' : 'reject reject reject')
     // OpenCode names only a part of the second one, and the user sees all of it.
     assert.deepEqual(runner.seen.questions.map(({ command, detail }) => [command, detail]).sort(), ['cd src && ls', 'git push'].map(command => [command, command]))
     assert.ok(logged().some(line => line.form))
@@ -777,7 +780,7 @@ test('a side chat reads a copy, refuses the rest and leaves nothing behind', asy
     assert.equal(await use(side, 'read', {}), 'ran')
     assert.deepEqual(await check(side, { action: 'shell', resources: ['rm x'] }), { effect: 'deny', message: (await import('../lib/reading.mjs')).ONLY_READ })
     // The settings of the user can insist on a question, which nobody sees here.
-    assert.equal((await side.send('policy')).text, 'reject reject')
+    assert.equal((await side.send('policy')).text, 'reject reject reject')
     assert.deepEqual([side.seen.sessions, side.seen.questions], [[], []])
     assert.equal(logged().some(line => line.forked === session), of === session)
     await side.close()

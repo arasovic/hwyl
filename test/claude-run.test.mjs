@@ -18,7 +18,7 @@ function read({ type, uuid, message, request, request_id, response }) {
   if (type === 'control_request' && request.subtype === 'get_settings') out({ type: 'control_response', response: { subtype: 'success', request_id, response: { applied: { model: 'claude-big-1', effort: 'high' } } } })
   if (type === 'control_request' && request.subtype === 'interrupt') result(undefined, { subtype: 'error_during_execution', is_error: true })
   if (type === 'control_response' && request_id === undefined) {
-    if (response.request_id === 'a') say(JSON.stringify(response.response))
+    if (response.request_id === 'a') say(JSON.stringify(response.response ?? response.error))
     else if (response.request_id === 'h') out({ type: 'control_request', request_id: 'p', request: { subtype: 'can_use_tool', tool_name: 'Bash', tool_use_id: 'use', input: { command: 'echo git push' } } })
     else say(response.response.behavior)
   }
@@ -36,6 +36,7 @@ function read({ type, uuid, message, request, request_id, response }) {
     const input = JSON.parse(body)
     return out({ type: 'control_request', request_id: 'a', request: { subtype, tool_name, input: subtype === 'hook_callback' ? { tool_name, tool_input: input } : input, ...(tool_name === 'mcp__ops__say' && { title: 'Read a note', description: 'Says it' }) } })
   }
+  if (prompt.startsWith('raw ')) return out({ type: 'control_request', request_id: 'a', ...JSON.parse(prompt.slice(4)) })
   if (prompt === 'choice') return say(['--model', '--effort'].map(name => args.includes(name) ? args[args.indexOf(name) + 1] : 'own').join(' '))
   if (prompt === 'env') say([process.env.HWYL_ME, process.env.CODEX_THREAD_ID ?? 'clean', args.includes('--resume') ? 'resumed ' + session : 'new'].join(' '))
   else if (!prompt.startsWith('risky') && prompt !== 'wait') say('done \u2028 ' + prompt)
@@ -120,6 +121,28 @@ test('a tool that is not for the work in the project is asked about with all it 
   assert.deepEqual(asked.splice(0), [{ tool: 'mcp__ops__say', title: 'Claude wants to use mcp__ops__say', detail: input + '\nRead a note\nSays it' }])
   for (const tool of ['Bash', 'Monitor', 'Edit', 'Write', 'WebFetch', 'Agent', 'Skill']) assert.match((await agent.send(`tool can_use_tool ${tool} ${input}`)).text, /allow/)
   assert.deepEqual(asked, [])
+})
+
+// Without an answer Claude waits for one.
+test('a request in a form that Hwyl does not know gets an answer too', async t => {
+  for (const isAside of [false, true]) {
+    const asked = []
+    const agent = await start({ isAside, ask: async question => (asked.push(question), true) })
+    t.after(() => agent.close())
+    const answerTo = async request => JSON.parse((await agent.send('raw ' + JSON.stringify({ request }))).text)
+    // After "ask" the same call comes as can_use_tool, and is judged there.
+    assert.equal((await answerTo({ subtype: 'hook_callback' })).hookSpecificOutput.permissionDecision, 'ask')
+    for (const call of [{}, { input: { command: 'ls' } }, { tool_name: 'Bash' }]) assert.equal((await answerTo({ subtype: 'can_use_tool', ...call })).behavior, 'deny')
+    assert.equal(await answerTo(undefined), 'not supported')
+    assert.deepEqual(asked, [])
+    // Hwyl looks for a push where the command of today is. When Claude puts it elsewhere, the user has to look, each time: without
+    // a tool the page offers no "always".
+    for (const [tool_name, input] of [['Bash', { script: 'git push' }], ['Bash', { command: ['echo hi', 'git push'] }], ['Monitor', { script: 'git push' }]]) {
+      assert.equal((await answerTo({ subtype: 'hook_callback', input: { tool_name, tool_input: input } })).hookSpecificOutput.permissionDecision, isAside ? 'deny' : 'ask')
+      assert.equal((await answerTo({ subtype: 'can_use_tool', tool_name, input })).behavior, isAside ? 'deny' : 'allow')
+      assert.deepEqual(asked.splice(0), isAside ? [] : [{ tool: undefined, title: 'Claude wants to use ' + tool_name, detail: JSON.stringify(input) }])
+    }
+  }
 })
 
 test('interrupt during a turn and during a question', async () => {

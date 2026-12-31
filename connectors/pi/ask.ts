@@ -9,11 +9,11 @@ const READS = ['read', 'grep', 'find', 'ls', 'tool_search', 'ffgrep', 'fffind', 
 const SAFE = new Set([...READS, 'edit', 'write', 'codemode'])
 
 function question(tool: string, input: Record<string, unknown>) {
-  if (tool === 'bash' || tool === 'powershell') {
-    const command = String(input.command ?? '')
-    return isRisky(command) ? { command, title: 'Run a risky command', detail: command } : undefined
-  }
-  if (!SAFE.has(tool)) return { tool, title: `Use the tool ${tool}`, detail: detailOf(JSON.stringify(input)) }
+  const isShell = tool === 'bash' || tool === 'powershell'
+  const command = isShell ? input.command : undefined
+  if (typeof command === 'string') return isRisky(command) ? { command, title: 'Run a risky command', detail: command } : undefined
+  // A command that Hwyl cannot read gets no "always".
+  if (!SAFE.has(tool)) return { tool: isShell ? undefined : tool, title: `Use the tool ${tool}`, detail: detailOf(JSON.stringify(input)) }
 }
 
 // In a side chat only these run. Pi still lists the others, because another list makes it read the whole conversation again.

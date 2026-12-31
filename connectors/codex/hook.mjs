@@ -13,6 +13,8 @@ if (mode === 'run' || mode === 'aside') {
   let text = ''
   for await (const chunk of process.stdin) text += chunk
   const { tool_input: input } = JSON.parse(text)
+  // After an error Codex does not run the command.
+  if (typeof input.command !== 'string') throw new Error('Hwyl cannot read this command')
   // A command that the user's rules allow would run outside the sandbox.
   if (mode === 'aside' && !isReading(input.command)) say({ permissionDecision: 'deny', permissionDecisionReason: ONLY_READ })
   if (mode === 'run' && isRisky(input.command)) say({ permissionDecision: 'allow', updatedInput: { ...input, command: MARK + input.command } })

@@ -281,7 +281,8 @@ function questionOf(tool, { resource = {}, actionDescription }, cwd) {
   if (isShell) return isOutside ? { tool: 'unsandboxed', title, detail: words } : undefined
   const name = action === 'mcp' ? target : (tool.name ?? action)
   const wants = action === 'write_file' ? 'Antigravity wants to change a file outside the project, or one that can run programs' : `Antigravity wants to use ${name}`
-  return { tool: name, title: wants, detail: detailOf([actionDescription, target, tool.argumentsJson].filter(Boolean).join('\n')) }
+  // A command that Hwyl cannot read gets no "always".
+  return { tool: tool.name === 'run_command' && typeof words !== 'string' ? undefined : name, title: wants, detail: detailOf([actionDescription, target, tool.argumentsJson].filter(Boolean).join('\n')) }
 }
 
 // In a side chat only what reads gets a yes. The gate refuses the rest before it gets here.
@@ -380,12 +381,7 @@ export async function run({ cwd, session, isAside, model, effort, instructions, 
     } else if (kind === 'filePermission') reply = { allow: false, scope: 'PERMISSION_SCOPE_ONCE', absolutePathUri: spec.absolutePathUri }
     else if (kind === 'askQuestion') reply = { cancelled: true }
     else if (kind === 'elicitation') reply = { action: 'decline' }
-    try {
-      await engine.call('HandleCascadeUserInteraction', { cascadeId: id, interaction: { trajectoryId, stepIndex, [kind]: reply } })
-    } catch {
-      // A question that cannot be answered would hold the turn for good.
-      if (!current.over && !current.isStopped) halt(current, { status: 'error', text: 'Antigravity asked something that Hwyl cannot answer.' })
-    }
+    await engine.call('HandleCascadeUserInteraction', { cascadeId: id, interaction: { trajectoryId, stepIndex, [kind]: reply } })
   }
 
   function take(current, id, update) {
@@ -398,7 +394,10 @@ export async function run({ cwd, session, isAside, model, effort, instructions, 
         const key = [id, index, JSON.stringify(step.requestedInteraction)].join(' ')
         if (!current.asked.has(key)) {
           current.asked.add(key)
-          answer(current, id, update.trajectoryId, index, step)
+          answer(current, id, update.trajectoryId, index, step).catch(() => {
+            // A question that cannot be answered, or read, would hold the turn for good.
+            if (!current.over && !current.isStopped) halt(current, { status: 'error', text: 'Antigravity asked something that Hwyl cannot answer.' })
+          })
         }
       }
       if (!isMain || step.type === PROMPT) return
@@ -454,12 +453,16 @@ export async function run({ cwd, session, isAside, model, effort, instructions, 
     current.failure = failure
     const ids = [cascadeId, ...current.helpers.keys()]
     await Promise.all(ids.map(id => engine.call('CancelCascadeInvocation', { cascadeId: id }).catch(() => {})))
-    const { tasks = [] } = await engine.call('ListBackgroundTasks').catch(() => ({}))
-    for (const { conversationId, task } of tasks) {
-      const index = task.stepIndex ?? 0
-      if (ids.includes(conversationId) && (conversationId !== cascadeId || index >= current.baseline)) {
-        await engine.call('CancelCascadeSteps', { cascadeId: conversationId, stepIndices: [index] }).catch(() => {})
+    try {
+      const { tasks = [] } = await engine.call('ListBackgroundTasks')
+      for (const { conversationId, task } of tasks) {
+        const index = task.stepIndex ?? 0
+        if (ids.includes(conversationId) && (conversationId !== cascadeId || index >= current.baseline)) {
+          await engine.call('CancelCascadeSteps', { cascadeId: conversationId, stepIndices: [index] }).catch(() => {})
+        }
       }
+    } catch {
+      // Also without a list that Hwyl can read, the turn ends.
     }
     if (!current.over) current.deadline = setTimeout(() => finish(current), STOP_MS)
   }

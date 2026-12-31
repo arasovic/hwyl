@@ -28,7 +28,7 @@ function handle(command) {
   if (command.type === 'get_available_models') return say({ id: command.id, type: 'response', success: true, data: { models: [{ provider: 'shop', id: 'big', name: 'Big', reasoning: true, thinkingLevelMap: { off: null, xhigh: 'xhigh' } }, { provider: 'shop', id: 'small', name: 'Small', reasoning: false }] } })
   // Pi says nothing about a stop when nothing runs.
   if (command.type === 'abort') return isRunning && (reply('', 'aborted'), say({ type: 'agent_settled', aborted: !(isRunning = false) }))
-  if (command.type === 'extension_ui_response') return end('confirmed ' + (command.confirmed ?? command.value))
+  if (command.type === 'extension_ui_response') return end(command.cancelled ? 'cancelled' : 'confirmed ' + (command.confirmed ?? command.value))
   fs.appendFileSync(log, command.message + '\\n')
   say({ id: command.id, type: 'response', success: true, data: { disposition: 'started' } })
   process.stdout.write('not json\\n')
@@ -43,6 +43,7 @@ function begin(message) {
   if (message === 'die') return process.stderr.write('boom'), setTimeout(() => process.exit(3), 20)
   if (message === 'ask') return say({ type: 'extension_ui_request', id: 'q', method: 'confirm', title: 'hwyl:ask', message: JSON.stringify({ command: 'echo npm publish', title: 't', detail: 'd' }) })
   if (message === 'choose') return say({ type: 'extension_ui_request', id: 'q', method: 'select', title: 'Clean up?', options: ['No', 'Yes, delete all'] })
+  if (message === 'newer') return say({ type: 'extension_ui_request', id: 'q', method: 'form', title: 'Fill this in' })
   if (message === 'wait') return say({ type: 'tool_execution_start', toolName: 'read', args: { path: '/x/math.js' } })
   if (message === 'choice') return end(['--model', '--thinking'].map(name => args.includes(name) ? args[args.indexOf(name) + 1] : 'own').join(' '))
   if (message === 'args') return end(args.concat('aside=' + process.env.HWYL_ASIDE).join(' '))
@@ -109,6 +110,8 @@ test('a question is answered yes and no', async () => {
     // An extension of the user asks with words of its own, and the user sees what their yes and their no stand for.
     assert.equal((await agent.send('choose')).text, `confirmed ${isYes ? 'Yes, delete all' : 'No'}`)
     assert.deepEqual(seen.asked[1], { title: 'Clean up?', detail: 'Clean up?\n\nYes, delete all\nNo' })
+    // Without an answer Pi waits for one, also to a question that this Hwyl does not know.
+    assert.equal((await agent.send('newer')).text, 'cancelled')
     await agent.close()
   }
 })
@@ -169,6 +172,10 @@ test('the extension asks about risky commands and unknown tools only', async () 
   await call('mcp__mail__send', mail)
   assert.deepEqual(asked.map(question => question.command ?? question.tool), ['git push', 'mcp__mail__send'])
   assert.equal(asked[1].detail, JSON.stringify(mail))
+  // Hwyl looks for a push where the command of today is. When Pi calls that another name, the user has to look.
+  assert.equal((await call('bash', { script: 'git push' })).block, true)
+  // Without a tool the page offers no "always".
+  assert.deepEqual([asked[2].tool, asked[2].detail], [undefined, '{"script":"git push"}'])
 })
 
 test('a side chat is a copy in a folder of its own, which goes with it', async () => {

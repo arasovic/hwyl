@@ -144,8 +144,11 @@ test('a message to a joined chat arrives as it is, and no other user of the comp
 })
 
 test('the hook marks risky commands, and the mark stays out of the question', async () => {
-  const hook = command => spawnSync(process.execPath, [fileURLToPath(new URL('../connectors/codex/hook.mjs', import.meta.url)), 'run'], { input: JSON.stringify({ tool_input: { command, workdir: '/x' } }), encoding: 'utf8' }).stdout
+  const start = tool_input => spawnSync(process.execPath, [fileURLToPath(new URL('../connectors/codex/hook.mjs', import.meta.url)), 'run'], { input: JSON.stringify({ tool_input }), encoding: 'utf8' })
+  const hook = command => start({ command, workdir: '/x' }).stdout
   assert.equal(hook('git status'), '')
+  // When the hook fails, Codex does not run the command. So it is with one that Hwyl cannot read, as from a newer Codex.
+  assert.equal(start({ script: 'git push' }).status, 1)
   const { updatedInput } = JSON.parse(hook('git push origin main')).hookSpecificOutput
   assert.deepEqual(updatedInput, { command: 'HWYL_ASKS=1\ngit push origin main', workdir: '/x' })
   const runner = await open()

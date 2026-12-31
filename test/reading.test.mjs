@@ -34,6 +34,7 @@ const READING = [
 const OTHER = [
   '',
   undefined,
+  ['echo hi', 'git push'],
   'rm x',
   'ls; rm x',
   'ls & rm x',

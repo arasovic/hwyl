@@ -377,12 +377,17 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   }
 
   // OpenCode asks here when the user's settings or their organization insist on a question.
-  async function settle(of, { id, source, ...request }) {
+  async function decide({ source, ...request }) {
     const question = askedQuestion(request, passed.get(source?.messageID + ' ' + source?.id)?.input)
     // There is no "always" for a command.
     if (request.action === 'shell') question.command = question.detail
-    const decision = !isAside && (await yesTo(question)) ? 'once' : 'reject'
-    await api('POST', `/api/session/${of}/permission/${id}/reply`, { decision })
+    return !isAside && (await yesTo(question)) ? 'once' : 'reject'
+  }
+
+  // It waits for an answer, also when Hwyl cannot read what it asks.
+  async function settle(of, request) {
+    const decision = await decide(request).catch(() => 'reject')
+    await api('POST', `/api/session/${of}/permission/${request.id}/reply`, { decision })
   }
 
   async function answerPending(ids) {

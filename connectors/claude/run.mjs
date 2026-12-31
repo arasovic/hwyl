@@ -43,8 +43,10 @@ export async function models({ cwd }) {
   }
 }
 
-// Every command and every tool from outside, whatever the user's allow rules say.
-const needsUser = (tool, input) => tool.startsWith('mcp__') || isRisky(String(input?.command ?? ''))
+// Every command and every tool from outside, whatever the user's allow rules say. Also a command that Hwyl cannot read. "Monitor"
+// can do without one, when it listens to a web socket.
+const runsUnread = (tool, input) => (tool === 'Bash' || (tool === 'Monitor' && !input.ws)) && typeof input.command !== 'string'
+const needsUser = (tool, input) => tool.startsWith('mcp__') || runsUnread(tool, input) || isRisky(String(input.command ?? ''))
 
 // In a side chat only these run. The others stay in the list of tools, because another list makes Claude read the whole conversation again.
 const READS = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch', 'ToolSearch']
@@ -123,12 +125,13 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     folders.delete(use)
     let isAllowed = WORKS.includes(tool) && !needsUser(tool, input)
     if (!isAllowed) {
+      if (!tool || !input) throw new Error('nothing to show the user')
       asking.add(requestId)
       // What another tool does with a field of this name is not known.
-      const command = WORKS.includes(tool) ? input?.command : undefined
+      const command = WORKS.includes(tool) && typeof input.command === 'string' ? input.command : undefined
       const question = command
         ? { command, title: (heading ?? 'Claude wants to run a command') + where, detail: command }
-        : { tool, title: `Claude wants to use ${tool}`, detail: [JSON.stringify(input), heading, description].filter(Boolean).join('\n') }
+        : { tool: WORKS.includes(tool) ? undefined : tool, title: `Claude wants to use ${tool}`, detail: [JSON.stringify(input), heading, description].filter(Boolean).join('\n') }
       isAllowed = await Promise.resolve().then(() => ask(question)).catch(() => false)
       // Withdrawn while the user was deciding.
       if (!asking.delete(requestId)) return
@@ -137,14 +140,16 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   }
 
   function control({ request_id, request }) {
-    // Nobody waits for this, so an error that is not caught here would end Hwyl.
-    if (request.subtype === 'can_use_tool') return permit(request_id, request).catch(() => respond(request_id, { behavior: 'deny', message: 'Hwyl could not ask the user.' }))
-    if (request.subtype === 'hook_callback') {
-      const { tool_name, tool_input, tool_use_id, cwd: folder } = request.input
-      // This also holds back what the user's own rules allow.
-      if (isAside) return respond(request_id, { hookSpecificOutput: { hookEventName: 'PreToolUse', ...(canAside(tool_name, tool_input) ? { permissionDecision: 'allow' } : { permissionDecision: 'deny', permissionDecisionReason: ONLY_READ }) } })
-      if (!needsUser(tool_name, tool_input)) return respond(request_id, {})
-      folders.set(tool_use_id, folder)
+    // Claude waits for an answer, also when it says something in a form that Hwyl does not know.
+    if (request?.subtype === 'can_use_tool') return permit(request_id, request).catch(() => respond(request_id, { behavior: 'deny', message: 'Hwyl could not ask the user.' }))
+    if (request?.subtype === 'hook_callback') {
+      try {
+        const { tool_name, tool_input, tool_use_id, cwd: folder } = request.input
+        // This also holds back what the user's own rules allow.
+        if (isAside) return respond(request_id, { hookSpecificOutput: { hookEventName: 'PreToolUse', ...(canAside(tool_name, tool_input) ? { permissionDecision: 'allow' } : { permissionDecision: 'deny', permissionDecisionReason: ONLY_READ }) } })
+        if (!needsUser(tool_name, tool_input)) return respond(request_id, {})
+        folders.set(tool_use_id, folder)
+      } catch {}
       // "ask" sends the call to can_use_tool even when an allow rule covers it. Deny rules still win.
       return respond(request_id, { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask' } })
     }

@@ -110,7 +110,7 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     onActivity?.(undefined)
   }
 
-  const listTasks = () => copilot.call('session.tasks.list', { sessionId }).then(({ tasks }) => tasks, () => [])
+  const listTasks = () => copilot.call('session.tasks.list', { sessionId }).then(({ tasks }) => [...tasks]).catch(() => [])
 
   // A command sent to the background outlives the turn, and even Copilot itself.
   async function cancelTasks(since) {
@@ -136,27 +136,25 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     const { managedApprovalRequired: isRule, requestSandboxBypass: isEscape } = rest
     // Copilot wants a person to decide: for our hook, for a rule of the user's company, or to leave its sandbox.
     const isQuestion = questions.has(toolCallId) || isRule || isEscape
-    const command = kind === 'shell' ? request.fullCommandText : SHELLS.has(toolName) ? toolArgs?.command : undefined
+    const isShell = kind === 'shell' || SHELLS.has(toolName)
+    const command = kind === 'shell' ? request.fullCommandText : isShell ? toolArgs?.command : undefined
     if (isAside) return !isQuestion && (kind === 'read' || kind === 'url' || (kind === 'shell' && isReading(command)))
     const isText = typeof command === 'string'
     const isRiskyCommand = isText && isRisky(command)
     if (!isQuestion && (['read', 'write', 'url'].includes(kind) || (kind === 'shell' && isText && !isRiskyCommand))) return true
     const tool = [serverName, toolName].filter(Boolean).join(' ') || kind
     const title = isEscape ? 'Copilot wants to leave its sandbox' : 'Copilot wants to ' + (isRiskyCommand ? 'run a command' : 'use ' + tool)
-    // A rule wants a person each time. Without a tool the page offers no "always".
+    // A rule wants a person each time, and so does a command that Hwyl cannot read. Without a tool the page offers no "always".
     const question = isRiskyCommand
       ? { command, title, detail: command }
-      : { tool: isRule ? undefined : isEscape ? 'sandbox' : tool, title, detail: detailOf(isText ? command : JSON.stringify(toolArgs ?? args ?? rest)) }
-    try {
-      return (await ask(question)) === true
-    } catch {
-      return false
-    }
+      : { tool: isRule || (isShell && !isText) ? undefined : isEscape ? 'sandbox' : tool, title, detail: detailOf(isText ? command : JSON.stringify(toolArgs ?? args ?? rest)) }
+    return (await ask(question)) === true
   }
 
   async function decide({ requestId, permissionRequest, resolvedByHook }) {
     if (resolvedByHook) return
-    const result = (await allows(permissionRequest)) ? { kind: 'approve-once' } : { kind: 'reject', feedback: isAside ? ONLY_READ : 'The user did not allow this.' }
+    // Copilot waits for an answer, also when Hwyl cannot read what it asks.
+    const result = (await allows(permissionRequest).catch(() => false)) ? { kind: 'approve-once' } : { kind: 'reject', feedback: isAside ? ONLY_READ : 'The user did not allow this.' }
     await copilot.call('session.permissions.handlePendingPermissionRequest', { sessionId, requestId, result }).catch(() => {})
   }
 

@@ -60,6 +60,8 @@ async function turn(prompt) {
   if (prompt === 'die') return process.stderr.write('boom\n', () => process.exit(1))
   if (prompt === 'fail') { event('session.error', { message: '400 no such model' }); return idle() }
   if (prompt === 'silent') return idle()
+  // A request in a form that Hwyl does not know, as from a newer Copilot.
+  if (prompt === 'newer') return done((await permit()).kind)
   if (prompt === 'leftover') return void (tasks = [task('old', 'shell', { startedAt: '2020-01-01T00:00:00Z' }), task('new', 'shell')])
   if (prompt === 'server') { tasks = [task('dev', 'shell')]; say('the server runs'); return event('assistant.idle') }
   if (prompt === 'agents') {
@@ -326,8 +328,9 @@ test('risky commands and unknown tools are asked, answered yes and no', async ()
     assert.deepEqual(await use(runner, 'store_memory', { fact }), { hook: 'ask', result })
     assert.deepEqual(runner.seen.questions.map(({ command, tool }) => command ?? tool), ['ls && git push', 'git checkout .', 'store_memory'])
     assert.equal(runner.seen.questions[2].detail, JSON.stringify({ fact }))
-    // Without its text nobody can tell what a command does.
+    // Without its text nobody can tell what a command does. Without a tool the page offers no "always".
     assert.deepEqual(await use(runner, 'bash', { command: ['git', 'push'] }), { hook: 'ask', result })
+    assert.equal(runner.seen.questions[3].tool, undefined)
     assert.deepEqual(await shell(runner, 'pnpm test'), { result: 'approve-once' })
     assert.deepEqual(await use(runner, 'create', { path: '/x' }), { result: 'approve-once' })
     assert.equal(runner.seen.questions.length, 4)
@@ -347,6 +350,13 @@ test('a request that another hook or a tool outside the list raises is asked too
   // A tool that Hwyl does not know, also when it only says that it writes a file.
   assert.deepEqual(await use(runner, 'new_tool', { path: '/x' }, 'write'), { hook: 'ask', result: 'reject' })
   assert.deepEqual(runner.seen.questions.map(({ tool }) => tool), ['bash', 'view', 'new_tool'])
+  await runner.close()
+})
+
+test('a request that Hwyl cannot read is a no', async () => {
+  const runner = await open({ yes: true })
+  assert.equal((await runner.send('newer')).text, 'reject')
+  assert.deepEqual(runner.seen.questions, [])
   await runner.close()
 })
 

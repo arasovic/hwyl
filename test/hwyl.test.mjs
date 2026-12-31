@@ -337,6 +337,14 @@ test('without Codex, or with one that fails, the chats of the other tools can st
   assert.deepEqual([broken.code, /could not start Codex/.test(broken.stderr)], [0, true])
 })
 
+test('an Antigravity chat is known by its own name when nothing names the one at the top', async () => {
+  const isIn = id => existsSync(join(home, 'members', `antigravity-${id}.json`))
+  assert.equal((await run(['join'], '', { ANTIGRAVITY_CONVERSATION_ID: 'helper', ANTIGRAVITY_ROOT_CONVERSATION_ID: 'top' })).code, 0)
+  assert.deepEqual(['top', 'helper'].map(isIn), [true, false])
+  assert.equal((await run(['join'], '', { ANTIGRAVITY_CONVERSATION_ID: 'own', ANTIGRAVITY_ROOT_CONVERSATION_ID: undefined })).code, 0)
+  assert.ok(isIn('own'))
+})
+
 test('a tool without an open chat is not in Hwyl', async () => {
   for (const tool of ['codex', 'antigravity', 'grok', 'opencode']) {
     const { code, stderr } = await run(['tell', '--to', tool], 'hello', as('claude', 's1'))
@@ -370,8 +378,8 @@ test('a session that joins goes to the last used chat of its folder, unless the 
   assert.equal(chatOf(second), chatOf(first))
 })
 
-async function serve(t, cli) {
-  const server = start(['serve'], '', {}, cli)
+async function serve(t, cli, env = {}) {
+  const server = start(['serve'], '', env, cli)
   const closed = new Promise(resolve => server.on('close', resolve))
   t.after(() => (server.kill(), closed))
   // The page file of an earlier run may still be there, and another program may have its port by now.
@@ -387,7 +395,7 @@ async function serve(t, cli) {
   }
   const state = (chat = '') => api('GET', `state?chat=${chat}`)
   const says = (chat, find) => until(async () => (await state(chat)).messages.find(find))
-  return { call, api, state, says, closed, key }
+  return { call, api, state, says, closed, key, server }
 }
 
 test('messages stay in the order they are written, also when the clock stands still or goes back', async () => {
@@ -433,6 +441,16 @@ test('hwyl open gives the browser an address where it kept nothing', async t => 
   const { canProve, ...old } = read(inHome('page.json'))
   writeFileSync(inHome('page.json'), JSON.stringify(old))
   assert.equal((await open()).pathname, '/')
+})
+
+test('an error that no connector expected does not end the work of all agents', async t => {
+  const page = await serve(t, undefined, { NODE_OPTIONS: '--import=data:text/javascript,' + encodeURIComponent('process.on("SIGUSR2", () => { throw new Error("odd") })') })
+  const said = new Promise(resolve => page.server.stderr.on('data', data => /odd/.test(data) && resolve()))
+  page.server.kill('SIGUSR2')
+  await said
+  assert.ok(await page.state())
+  assert.equal((await run(['close'])).code, 0)
+  assert.equal(await page.closed, 0)
 })
 
 test('a change to the page shows at once, but after an update Hwyl hands out its own page until it closes', async t => {

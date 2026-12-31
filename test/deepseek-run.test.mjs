@@ -297,7 +297,9 @@ test('risky commands and tools with unknown effects are asked, answered yes and 
     assert.equal(await use(runner, 'plugin_manager', { action }), result)
     assert.equal(await use(runner, 'terminal_send', { text: 'git push' }), result)
     assert.equal(await use(runner, 'run_code', { code: 'return 1' }), result)
-    assert.deepEqual(runner.seen.questions.map(({ command, tool }) => command ?? tool), ['ls && git push', 'git checkout .', 'plugin_manager', 'git push', 'run_code'])
+    // This one cannot be read. Without a tool the page offers no "always".
+    assert.equal(await use(runner, 'bash', { script: 'git push' }), result)
+    assert.deepEqual(runner.seen.questions.map(({ command, tool }) => command ?? tool), ['ls && git push', 'git checkout .', 'plugin_manager', 'git push', 'run_code', undefined])
     assert.equal(runner.seen.questions[2].detail, JSON.stringify({ action }))
     assert.equal(await shell(runner, 'pnpm test'), 'ran')
     assert.equal(await use(runner, 'write', { file_path: '/x' }), 'ran')

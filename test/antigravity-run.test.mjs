@@ -163,7 +163,7 @@ async function turn(conversation, prompt) {
   } else if (prompt.startsWith('interaction ')) {
     const kind = prompt.slice(12)
     const index = add(conversation, { type: 'CORTEX_STEP_TYPE_GENERIC', status: 'CORTEX_STEP_STATUS_PENDING' })
-    const reply = await ask(conversation, index, { [kind]: {} })
+    const reply = await ask(conversation, index, kind ? { [kind]: {} } : {})
     change(conversation, index, { status: 'CORTEX_STEP_STATUS_DONE', requestedInteraction: undefined })
     say(conversation, JSON.stringify(reply[kind]))
   } else if (prompt.startsWith('permission ')) {
@@ -442,6 +442,9 @@ test('commands and tools with unknown effects are asked, answered yes and no', a
       assert.equal(await use(runner, tool, args), result)
       assert.deepEqual(asked(runner), ['git push'], tool)
     }
+    // This one cannot be read. Without a tool the page offers no "always".
+    assert.equal(await use(runner, 'run_command', { Script: 'git push' }), result)
+    assert.deepEqual(asked(runner), [undefined])
     // A harmless command, and what only reads, stays in the project or wakes the agent once, needs no question.
     assert.equal(await shell(runner, 'pnpm test'), 'ran')
     assert.equal(await use(runner, 'write_file', { Path: join(work, 'deep', 'x') }), 'ran')
@@ -566,8 +569,11 @@ test('a question of another kind gets a no', async () => {
 })
 
 test('a question that cannot be answered ends the turn', async () => {
-  const runner = await start({ env: { NO_ANSWERS: '1' } })
-  assert.deepEqual(await runner.send('interaction elicitation'), { status: 'error', text: 'Antigravity asked something that Hwyl cannot answer.' })
+  // The second one is in a form that Hwyl does not know, as from a newer Antigravity.
+  for (const [kind, env] of [['elicitation', { NO_ANSWERS: '1' }], ['', {}]]) {
+    const runner = await start({ env })
+    assert.deepEqual(await runner.send('interaction ' + kind), { status: 'error', text: 'Antigravity asked something that Hwyl cannot answer.' })
+  }
 })
 
 test('interrupt ends the turn with its background commands, and the session stays', async () => {

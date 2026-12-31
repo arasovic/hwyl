@@ -142,7 +142,7 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
 
   const serve = async ({ id, method, params }) => {
     if (!Object.hasOwn(answers, method)) return write({ id, error: { code: -32601, message: 'Hwyl does not support ' + method } })
-    // Nobody waits for this, so an error that is not caught here would end Hwyl.
+    // Codex waits for an answer, also after an error here.
     try {
       const result = await answers[method](params)
       if (!gone) write({ id, result })

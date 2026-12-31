@@ -130,7 +130,7 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   }
 
   async function dialog(request) {
-    if (!['confirm', 'select', 'input', 'editor'].includes(request.method)) return
+    // Pi waits for an answer to a dialog, and takes no notice of one to anything else. So this also ends one that Hwyl does not know.
     dialogs.add(request.id)
     try {
       const known = !turn?.isAborted && dialogQuestion(request)

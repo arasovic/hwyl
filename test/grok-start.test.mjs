@@ -322,7 +322,8 @@ test('a risky command, an MCP tool and what is not known are asked, and run only
       assert.equal(await use(runner, 'search_replace', { file_path: '.git/config' }), result)
       assert.equal(await use(runner, 'hashline_edit', {}), result)
       assert.equal(await use(runner, 'run_terminal_command', { command: ['git', 'push'] }), result)
-      assert.deepEqual(runner.seen.questions.map(({ command, tool }) => command ?? tool), ['ls && git push', 'git push', 'shop__order', 'scheduler_create', 'write', 'write', 'search_replace', 'hashline_edit', 'run_terminal_command'])
+      // The last one cannot be read. Without a tool the page offers no "always".
+      assert.deepEqual(runner.seen.questions.map(({ command, tool }) => command ?? tool), ['ls && git push', 'git push', 'shop__order', 'scheduler_create', 'write', 'write', 'search_replace', 'hashline_edit', undefined])
       assert.equal(runner.seen.questions[3].detail, JSON.stringify({ prompt }))
       assert.equal(logged().filter(line => line.ran).length, yes ? 9 : 0)
       await runner.close()

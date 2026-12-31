@@ -45,7 +45,9 @@ const riskyCommand = (input, ...folders) => (isRisky(input.command) && !isHwylMe
 
 // A session that Hwyl keeps. `project` is its folder, `cwd` the one of the session that calls, which can be another one.
 export function questionOf(tool, input, { project, cwd = project }) {
-  if (tool === 'shell' && typeof input?.command === 'string') {
+  if (tool === 'shell') {
+    // A command that Hwyl cannot read gets no "always".
+    if (typeof input?.command !== 'string') return { ...toolQuestion(tool, input), tool: undefined }
     const question = riskyCommand(input, project, cwd)
     // On another computer each command needs the user.
     if (question || !isAway(input)) return question

@@ -32,7 +32,8 @@ export function questionOf(tool, input, project, cwd = project) {
   const command = SHELLS.has(tool) ? input?.command : undefined
   if (typeof command === 'string') return isRisky(command) ? { command, title: 'Grok wants to run a command', detail: command } : undefined
   const isOwnEdit = EDITS.has(tool) && (isInside(input?.file_path, project, cwd, GUARDED) || isPlan(input?.file_path, cwd))
-  if (!SAFE.has(tool) && !isOwnEdit) return toolQuestion(tool, input)
+  // A command that Hwyl cannot read gets no "always".
+  if (!SAFE.has(tool) && !isOwnEdit) return { ...toolQuestion(tool, input), ...(SHELLS.has(tool) && { tool: undefined }) }
 }
 
 export const isReadingCall = (tool, input) => (tool === 'run_terminal_command' ? isReading(input?.command) : READS.has(tool))

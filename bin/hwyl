@@ -38,7 +38,7 @@ function fail(code, text) {
 // Each tool names its own session in the environment of the commands it runs. A tool that does not can set HWYL_ME.
 function findSelf() {
   const env = process.env
-  const [tool, session] = env.HWYL_ME?.split(':') ?? Object.entries(SESSION_IDS).map(([tool, name]) => [tool, env[name]]).find(([, id]) => id) ?? []
+  const [tool, session] = env.HWYL_ME?.split(':') ?? SESSION_IDS.map(([tool, name]) => [tool, env[name]]).find(([, id]) => id) ?? []
   return { tool, session, id: `${tool}-${session}` }
 }
 
