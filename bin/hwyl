@@ -103,9 +103,8 @@ function standBy(me, ids, chat) {
   fail(EXIT.error, other.label + ' is waiting for your answer, so you would wait for each other. End your turn first: that message then reaches you, and your answer to it can hold your question.')
 }
 
-async function waitFor(me, member, find, seconds) {
+async function waitFor(me, member, find, seconds, turn = room.turnOf(me.id)) {
   const end = Date.now() + seconds * 1000
-  const turn = room.turnOf(me.id)
   for (;;) {
     // Presence is read first, so an answer written just before the member left is still found.
     const isPresent = !member || room.members().some(({ id }) => id === member.id)
@@ -126,7 +125,7 @@ function show(me, message, turn) {
   room.markRead(me.id, message.id, turn)
   note(message.status === 'answer' ? `@${message.handle} answered ${message.replyTo}` : `@${message.handle} gave no answer to ${message.replyTo} (${message.status})`)
   out(message.text)
-  const left = room.unreadAnswers(me.id).length
+  const left = room.unreadAnswers(me.id).filter(({ id }) => id !== message.id).length
   if (left) note(`${left} more unread; read with: hwyl wait`)
   if (message.status !== 'answer') return EXIT.noAnswer
   return room.QUESTION.test(message.text) ? EXIT.question : EXIT.reply
@@ -153,10 +152,12 @@ async function tell(options) {
   if (!options['new-task'] && room.rounds(me.id) >= room.MAX_ROUNDS) fail(EXIT.limit, `limit of ${room.MAX_ROUNDS} messages reached for this task. Ask the user how to go on.`)
   if (member.isHosted) await (await import('../lib/server.mjs')).ensure()
   standBy(me, [member.id], chatOf(me) ?? member.chat)
+  // Some tools take a message slowly. The turn that asked can be over by then.
+  const turn = room.turnOf(me.id)
   const message = await room.post({ from: me.id, chat: chatOf(me) ?? member.chat, to: [member], text, newTask: options['new-task'] })
   note(`told @${member.handle}${member.title ? ` "${member.title}"` : ''} in ${member.cwd} (${message.id})`)
   // Another command of this session, such as a "hwyl wait" of its helper, can have read the answer first.
-  return waitFor(me, member, () => room.history().find(({ replyTo, to }) => replyTo === message.id && to.includes(me.id)), options.timeout)
+  return waitFor(me, member, () => room.history().find(({ replyTo, to }) => replyTo === message.id && to.includes(me.id)), options.timeout, turn)
 }
 
 function reply(id) {

@@ -255,6 +255,7 @@ describe('Hwyl', { concurrency: 4 }, () => {
     const last = await nextFor(claude)
     assert.equal((await run(['reply', id], 'I asked Claude.', pi)).code, 0)
     answer(last, 'there')
+    assert.doesNotMatch((await left).err, /more unread/)
     assert.deepEqual([(await left).out, (await run(['wait', '--timeout', '0'], '', pi)).out], ['there\n', 'there\n'])
 
     const waiting = tell(pi, claude)
