@@ -22,6 +22,8 @@ const env = { ...left, OPENCODE_SESSION_ID: 'ses_j', PATH: process.env.PATH, HOM
 execFileSync(process.execPath, [fileURLToPath(new URL('../bin/hwyl', import.meta.url)), 'join'], { cwd: root, env, stdio: 'pipe' })
 // It still has to answer a message, so what its settings ask about goes to the page too.
 write(join(home, 'messages', '1.json'), { id: '1', at: Date.now(), from: 'user', to: ['opencode-ses_j'] })
+// This one is in Hwyl too, and no message waits for it.
+write(join(home, 'members', 'opencode-ses_idle.json'), {})
 // The plugin that looks into a folder. With "?words" the answer of the page is what the test says.
 const pluginFor = async (folder, more = '') => {
   process.env.HWYL_HOME = folder
@@ -74,6 +76,8 @@ async function load(plugin) {
 }
 
 const PUSH = { command: 'git push' }
+// A script that uses the API of OpenCode.
+const SCRIPT = { action: 'shell', resources: ['opencode api post /api/x'], metadata: { method: 'POST' } }
 const REPLY = "hwyl reply 1-ab <<'EOF'\ngit push?\nEOF"
 const TELL = "hwyl tell --to claude <<'EOF'\nPlease change it\nEOF"
 
@@ -82,20 +86,20 @@ test('OpenCode: in a session that the user opened, a risky call runs only after 
   const asked = []
   let word
   ask = async (...question) => (asked.push(question), word)
-  const calls = [['shell', PUSH], ['shell', PUSH, 'ask'], ['shell', PUSH, 'deny'], ['shell', { command: 'ls' }, 'ask'], ['shell', { command: REPLY }, 'ask'], ['shell', { command: 'ls\n' + TELL }, 'ask']]
+  const calls = [['shell', PUSH], ['shell', PUSH, 'ask'], ['shell', PUSH, 'deny'], ['shell', { command: 'ls' }, 'ask'], ['shell', { command: REPLY }, 'ask'], ['shell', { command: 'ls\n' + TELL }, 'ask'], ['execute', {}, 'allow', { ...SCRIPT, session: 'ses_idle' }]]
   for (const [said, ...expected] of [
     // The settings of the user allow a push, ask about it and deny it. They ask about "ls", an answer to Hwyl and a message to
-    // another agent.
-    ['yes', 'runs', 'runs', 'refused', 'runs', 'runs', 'asks'],
-    ['no', 'refused', 'refused', 'refused', 'refused', 'runs', 'refused'],
-    ['app', 'asks', 'asks', 'refused', 'asks', 'runs', 'asks'],
+    // another agent. They allow the script.
+    ['yes', 'runs', 'runs', 'refused', 'runs', 'runs', 'asks', 'runs'],
+    ['no', 'refused', 'refused', 'refused', 'refused', 'runs', 'refused', 'refused'],
+    ['app', 'asks', 'asks', 'refused', 'asks', 'runs', 'asks', 'asks'],
     // This comes only for a tool of a server, when Hwyl is closed.
-    ['free', 'runs', 'asks', 'refused', 'asks', 'runs', 'asks'],
-    ...['lost', 'off', 'a new word'].map(word => [word, 'refused', 'refused', 'refused', 'asks', 'runs', 'asks']),
+    ['free', 'runs', 'asks', 'refused', 'asks', 'runs', 'asks', 'refused'],
+    ...['lost', 'off', 'a new word'].map(word => [word, 'refused', 'refused', 'refused', 'asks', 'runs', 'asks', 'refused']),
   ]) {
     word = said
     const results = []
-    for (const [tool, input, effect] of calls) results.push(await use(tool, input, { effect }))
+    for (const [tool, input, effect, more] of calls) results.push(await use(tool, input, { effect, ...more }))
     assert.deepEqual(results, expected, word)
   }
 
@@ -105,8 +109,7 @@ test('OpenCode: in a session that the user opened, a risky call runs only after 
     ['notes_write', '', '{"text":"hi"}', 'notes_write', { text: 'hi' }],
     // OpenCode names only a part of a command.
     ['shell', ' in src', 'cd sub && ls', 'shell', { command: 'cd sub && ls', workdir: 'src' }, { effect: 'ask', resources: ['ls'] }],
-    // A script at the API of OpenCode. The settings allow it.
-    ['opencode api post /api/x', '', 'opencode api post /api/x', 'execute', {}, { action: 'shell', resources: ['opencode api post /api/x'], metadata: { method: 'POST' } }],
+    ['opencode api post /api/x', '', 'opencode api post /api/x', 'execute', {}, SCRIPT],
   ]) {
     asked.length = 0
     await use(...call)

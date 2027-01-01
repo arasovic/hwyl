@@ -88,14 +88,15 @@ export default {
       // The user said yes on the page, so OpenCode does not ask the same again, except about what a script calls: that is checked
       // under the id of the script. What their settings deny stays denied.
       if (allowed.has(call) && event.effect === 'ask') event.effect = 'allow'
-      // Through the API of OpenCode a script can also answer its questions, so that needs the user whatever the settings say.
-      if (event.effect === 'allow' && scriptedQuestion(event) && (await memberOf(sessionID))) event.effect = 'ask'
+      // Through the API of OpenCode a script can also answer its questions, so that waits for the user as the command does.
+      const scripted = event.effect === 'deny' ? undefined : scriptedQuestion(event)
       // While it answers Hwyl, the user may not be looking at OpenCode, and "opencode --auto" says yes there. So this comes first.
-      const member = event.effect === 'ask' && (await memberOf(sessionID))
-      if (member && isAnswering(home, member)) {
-        const verdict = await onPage(source?.messageID, member, scriptedQuestion(event) ?? askedQuestion(event, inputs.get(source?.messageID)?.[source.id]))
+      const member = (scripted || event.effect === 'ask') && (await memberOf(sessionID))
+      if (member && (scripted || isAnswering(home, member))) {
+        const verdict = await onPage(source?.messageID, member, scripted ?? askedQuestion(event, inputs.get(source?.messageID)?.[source.id]))
         if (verdict === 'yes') event.effect = 'allow'
-        if (verdict === 'no') Object.assign(event, { effect: 'deny', message: DENIED })
+        else if (scripted ? verdict !== 'app' : verdict === 'no') Object.assign(event, { effect: 'deny', message: verdict === 'no' ? DENIED : UNASKED })
+        else event.effect = 'ask'
       }
       // Also after an "Always" on the page, which needs nobody there.
       const reason = event.effect !== 'deny' && (await reasonToAsk(event))
