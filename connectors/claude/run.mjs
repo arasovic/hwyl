@@ -4,6 +4,7 @@ import { accessSync, constants, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, delimiter, join } from 'node:path'
 
+import { changeQuestion } from '../../lib/changed.mjs'
 import { exchange } from '../../lib/exchange.mjs'
 import { isFree, isInside } from '../../lib/inside.mjs'
 import { cleanEnv } from '../../lib/marks.mjs'
@@ -106,7 +107,11 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   const config = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
   // The folders of its plans and of what its helpers remember. It asks nobody about them.
   const notes = new Set(['plans', 'agent-memory'].map(name => join(config, name)))
-  const isOutside = (tool, input, folder = usual) => EDITS.includes(tool) && !isFree(fileOf(input), usual, folder) && ![...notes].some(place => isInside(fileOf(input), place, folder))
+  function outsideOf(tool, input, folder = usual) {
+    const isOwn = file => isFree(file, usual, folder) || [...notes].some(place => isInside(file, place, folder))
+    if (SHELLS.includes(tool) && WORKS.includes(tool)) return changeQuestion('Claude', String(input.command ?? ''), folder, isOwn)
+    if (EDITS.includes(tool) && !isOwn(fileOf(input))) return outsideQuestion('Claude', [fileOf(input)], input)
+  }
   const initId = randomUUID()
   const ready = Promise.withResolvers()
   const exited = Promise.withResolvers()
@@ -134,16 +139,16 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     const folder = folders.get(use)
     const where = whereOf(folder, usual)
     folders.delete(use)
-    const isAway = isOutside(tool, input, folder)
-    let isAllowed = WORKS.includes(tool) && !needsUser(tool, input) && !isAway
+    const outside = outsideOf(tool, input, folder)
+    let isAllowed = WORKS.includes(tool) && !needsUser(tool, input) && !outside
     if (!isAllowed) {
       if (!tool || !input) throw new Error('nothing to show the user')
       asking.add(requestId)
       // What another tool does with a field of this name is not known. An "always" for PowerShell does not cover a push.
       const isCommand = SHELLS.includes(tool) && needsUser(tool, input)
-      const question = isAway ? outsideQuestion('Claude', [fileOf(input)], input) : isCommand && typeof input.command === 'string'
+      const question = isCommand && typeof input.command === 'string'
         ? { command: input.command, title: (heading ?? 'Claude wants to run a command') + where, detail: input.command }
-        : { tool: isCommand ? undefined : tool, title: `Claude wants to use ${tool}`, detail: [JSON.stringify(input), heading, description].filter(Boolean).join('\n') }
+        : outside ?? { tool: isCommand ? undefined : tool, title: `Claude wants to use ${tool}`, detail: [JSON.stringify(input), heading, description].filter(Boolean).join('\n') }
       isAllowed = await Promise.resolve().then(() => ask(question)).catch(() => false)
       // Withdrawn while the user was deciding.
       if (!asking.delete(requestId)) return
@@ -159,8 +164,8 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
         const { tool_name, tool_input, tool_use_id, cwd: folder } = request.input
         // This also holds back what the user's own rules allow.
         if (isAside) return respond(request_id, { hookSpecificOutput: { hookEventName: 'PreToolUse', ...(canAside(tool_name, tool_input) ? { permissionDecision: 'allow' } : { permissionDecision: 'deny', permissionDecisionReason: ONLY_READ }) } })
-        if (!needsUser(tool_name, tool_input) && !isOutside(tool_name, tool_input, folder)) return respond(request_id, {})
-        folders.set(tool_use_id, folder)
+        if (folder !== usual) folders.set(tool_use_id, folder)
+        if (!needsUser(tool_name, tool_input) && !outsideOf(tool_name, tool_input, folder)) return respond(request_id, {})
       } catch {}
       // "ask" sends the call to can_use_tool even when an allow rule covers it. Deny rules still win.
       return respond(request_id, { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask' } })

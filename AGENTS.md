@@ -8,7 +8,7 @@ A local chat for a user and their coding agents. Node only, no dependencies, no 
 - `lib/room.mjs` keeps chats, members and messages as files, and writes the prompt each agent gets.
 - `lib/host.mjs` runs the agents that Hwyl starts and holds what waits for the user's OK.
 - `lib/server.mjs` serves the page and its API. `lib/aside.mjs` runs side chats.
-- `lib/risky.mjs` knows what needs an OK, `lib/reading.mjs` what a side chat may run.
+- `lib/risky.mjs` knows which commands need an OK, `lib/changed.mjs` and `lib/inside.mjs` which changes to files. `lib/reading.mjs` knows what a side chat may run.
 - `page/` is the page, plain JavaScript and CSS as the browser gets it.
 - `site/` is the website, hwyl.dev. Its colors and fonts are copies and it loads nothing from `page/`, so that a change to the app cannot break it.
 - `connectors/` has one folder for each tool, see [docs/add-a-tool.md](docs/add-a-tool.md).

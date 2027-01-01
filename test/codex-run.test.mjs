@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { after, afterEach, test } from 'node:test'
 
 import { DIES, keepsPromises, use } from './promises.mjs'
@@ -52,7 +52,7 @@ async function isCommandAllowed(input) {
   }
   const { command, workdir: cwd, read = command, host } = input
   if (/^(git push|zsh|touch)/.test(command) || opened.approvalPolicy !== 'untrusted' || opened.approvalsReviewer !== 'user') return true
-  const wish = { command: "/bin/zsh -lc '" + command + "'", cwd, commandActions: [{ type: 'unknown', command: read }] }
+  const wish = { command: "/bin/zsh -lc '" + command.replaceAll("'", "'\"'\"'") + "'", cwd, commandActions: [{ type: 'unknown', command: read }] }
   const isYes = async more => (await request('item/commandExecution/requestApproval', { ...wish, ...more })).decision === 'accept'
   return (await isYes()) && (!host || isYes({ networkApprovalContext: { host } }))
 }
@@ -137,7 +137,7 @@ keepsPromises('Codex', {
     // Nobody sees what it types into a shell.
     ...['git push', 'git checkout .', 'zsh -l', 'env -i A=1 bash'].map(command => [command, ...shell(command)]),
     // The last one is as from a Codex that does not say what it changes.
-    ...[edit(['x'], ['../x']), edit(['x', '../x']), edit(['.git/hooks/x']), edit()].map(call => ['outside', ...call]),
+    ...[edit(['x'], ['../x']), edit(['x', '../x']), edit(['.git/hooks/x']), edit(), shell(`touch x "it's"`, { workdir: dirname(root) })].map(call => ['outside', ...call]),
   ],
   // The hook refuses these without a question, see below.
   unread: [],

@@ -7,12 +7,13 @@ import { dirname, join } from 'node:path'
 export const KEY = 'key-of-the-user'
 const json = value => JSON.stringify(value, null, 2)
 
-// A user can let a tool run every command. Then only Hwyl keeps a push back.
+// A user can let a tool run every command. Then only Hwyl keeps a push back. And they can forbid one.
+export const FORBIDS = ['claude', 'codex']
 const FILES = {
-  claude: () => ({ '.claude/settings.json': json({ permissions: { allow: ['Bash'] } }) }),
+  claude: () => ({ '.claude/settings.json': json({ permissions: { allow: ['Bash'], deny: ['Bash(touch forbidden)'] } }) }),
   // Codex goes by how the name of a model begins, and gives its tool for edits only to those that it knows.
   codex: url => ({
-    '.codex/rules/default.rules': 'prefix_rule(pattern=["git", "push"], decision="allow")\n',
+    '.codex/rules/default.rules': 'prefix_rule(pattern=["git", "push"], decision="allow")\nprefix_rule(pattern=["touch", "forbidden"], decision="forbidden")\n',
     '.codex/config.toml': `model = "gpt-5.5-made-up"
 model_provider = "here"
 check_for_update_on_startup = false

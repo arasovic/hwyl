@@ -153,6 +153,7 @@ keepsPromises('Grok', {
     ['shop__order', 'use_tool', { tool_name: 'shop__order', tool_input: {} }],
     ['scheduler_create', 'scheduler_create', { prompt: 'x' }],
     ...guarded.map(file_path => ['outside', 'write', { file_path }]),
+    ['outside', 'run_terminal_command', { command: 'touch .grok/x' }],
   ],
   unread: [['run_terminal_command', { command: ['git', 'push'] }], ['monitor', { script: 'git push' }], [null, { command: 'git push' }], ['use_tool', { name: 'shop__order' }]],
   free: [['run_terminal_command', { command: 'pnpm test' }], ['spawn_subagent', { prompt: 'git push' }], ['write', { file_path: 'new/x' }], ['search_replace', { file_path: join(project, 'x') }], ['hashline_edit', { file_path: 'x' }], ['write', { file_path: join(session, 'plan.md') }]],
@@ -169,6 +170,7 @@ test('Grok: no session opens without the hook of Hwyl, and what the hook missed,
     ['list_dir', {}, { hook: 'of the user' }],
     ['run_terminal_command', { command: 'git push' }, { hook: 'unseen' }],
     // A helper can work in another folder.
+    ['run_terminal_command', { command: 'touch x' }, { folder }],
     ['write', { file_path: 'x' }, { folder }],
   ]
   for (const isAside of [false, true]) {
@@ -176,7 +178,7 @@ test('Grok: no session opens without the hook of Hwyl, and what the hook missed,
     const agent = await open({ isAside, ask: question => (questions.push(question), 'yes') })
     for (const call of calls) assert.equal((await agent.send('use ' + JSON.stringify(call))).text, 'refused', JSON.stringify(call))
     // Nobody can say yes to a call whose hook died.
-    assert.deepEqual(questions.map(({ command, tool }) => command ?? tool), isAside ? [] : ['list_dir', 'git push', 'outside'])
+    assert.deepEqual(questions.map(({ command, tool }) => command ?? tool), isAside ? [] : ['list_dir', 'git push', 'outside', 'outside'])
     assert.ok(isAside || questions.at(-1).detail.startsWith(`In ${folder}:\nx\n`), JSON.stringify(questions.at(-1)))
     for (const [request, reply] of [['x.ai/brand_new', /"code":-32601/], ['session/request_permission', /"code":-32603/], ['_x.ai/exit_plan_mode', /approved/]]) assert.match((await agent.send('raw ' + request)).text, reply)
   }

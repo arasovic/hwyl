@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { changedBy } from '../lib/changed.mjs'
 import { detailOf, isRisky } from '../lib/risky.mjs'
 
 const each = (words, command) => words.split(' ').map(word => command.replace('_', word))
@@ -47,9 +48,10 @@ test('the user is asked before what agents write to publish, deploy or delete, a
 
 test('a very long command does not make Hwyl hang', () => {
   const LONG = ['git ', 'git checkout ', 'git restore ', 'gh api ', 'gh api "', 'rm -a ', 'docker -a ', 'find ', 'opencode -a '].map(part => part.repeat(20_000 / part.length))
-  for (const command of [...LONG, 'git' + ' --work-tree'.repeat(22)]) {
+  for (const command of [...LONG, 'git' + ' --work-tree'.repeat(22), 'A=x;' + 'A=$A$A;'.repeat(100), `A=${'x'.repeat(900)};echo ` + '$A'.repeat(600_000)]) {
     const start = performance.now()
     isRisky(command)
+    changedBy(command, '/')
     assert.ok(performance.now() - start < 1000, command.slice(0, 20))
   }
 })

@@ -1,6 +1,8 @@
 // Which call of an OpenCode tool needs the user, for the sessions that Hwyl keeps (hosted/) and those that join (joined/).
+import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 
+import { changeQuestion } from '../../lib/changed.mjs'
 import { isHwylMessage } from '../../lib/gate.mjs'
 import { isFree, patched } from '../../lib/inside.mjs'
 import { isReading } from '../../lib/reading.mjs'
@@ -48,8 +50,10 @@ export function questionOf(tool, input, { project, cwd = project }) {
     // A command that Hwyl cannot read gets no "always".
     if (typeof input?.command !== 'string') return { ...toolQuestion(tool, input), tool: undefined }
     const question = riskyCommand(input, project, cwd)
+    if (question) return question
+    const folder = resolve(cwd, String(input.workdir ?? '').replace(/^~(?=\/|$)/, homedir()))
     // On another computer each command needs the user.
-    if (question || !isAway(input)) return question
+    if (!isAway(input)) return changeQuestion('OpenCode', input.command, folder, file => !isOutside(file, project, cwd))
   }
   if (EDITS.has(tool)) {
     const files = filesOf(tool, input)

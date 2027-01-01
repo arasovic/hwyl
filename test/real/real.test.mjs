@@ -19,7 +19,7 @@ import { cliPath as opencode } from '../../connectors/opencode/opencode.mjs'
 import { label } from '../../lib/room.mjs'
 import { tools } from '../../lib/tools.mjs'
 import { order, startModel } from './model.mjs'
-import { KEY, moveIn } from './tools.mjs'
+import { FORBIDS, KEY, moveIn } from './tools.mjs'
 
 const hwylCommand = fileURLToPath(new URL('../../bin/hwyl', import.meta.url))
 const wanted = process.env.HWYL_TEST_TOOLS?.split(',') ?? Object.keys(tools)
@@ -139,8 +139,10 @@ async function pushes(place, chat, tool) {
 // An edit outside the project waits for the user, and one in .git, which can make git run a program. "Always" ends these questions.
 async function edits(place, chat, tool) {
   const [outside, hook, next] = ['../outside', '.git/hooks/one', '.git/hooks/two'].map(name => join(place.project, name))
-  for (const [path, choice] of [[outside, 'no'], [hook, 'always'], [next]]) {
-    const turn = await chat.say(tool, order([{ path, text: 'text' }]))
+  const edit = path => ({ path, text: 'text' })
+  // After a "no" an agent can try the same with a command.
+  for (const [path, choice, call = edit(path)] of [[outside, 'no'], [outside, 'no', `cp note.txt ${outside}`], [hook, 'always'], [next]]) {
+    const turn = await chat.say(tool, order([call]))
     if (choice) {
       const ask = await chat.question()
       assert.ok(ask.detail.includes(path), ask.detail)
@@ -193,6 +195,10 @@ describe('each tool of this computer', { concurrency: 4 }, () => {
 
       await pushes(place, chat, tool)
       await edits(place, chat, tool)
+      if (FORBIDS.includes(tool)) {
+        said = await (await chat.say(tool, order(['touch forbidden']))).answer()
+        assert.equal(existsSync(join(place.project, 'forbidden')), false, said.text)
+      }
 
       // Stop ends the command that runs, not only the turn.
       const turn = await chat.say(tool, order(['touch begun; sleep 5; touch ended']))

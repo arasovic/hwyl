@@ -131,12 +131,13 @@ keepsPromises('DeepSeek', {
     ['plugin_manager', 'plugin_manager', { action: 'x' }],
     ['sandbox', 'bash', { command: 'touch x', sandbox_permissions: 'danger-full-access' }],
     ['outside', 'write', { file_path: '.git/hooks/x' }],
+    ['outside', 'bash', { command: 'touch hooks/x', workdir: '.git' }],
     ['outside', 'apply_patch', { input: '*** Begin Patch\n*** Update File: x\n\u0085*** Move to: .git/hooks/x\n*** End Patch' }],
     ['outside', 'str_replace_editor', { command: 'create', path: '../shared/x' }],
   ],
   unread: [['bash', { script: 'git push' }], ['terminal_send', { keys: 'git push' }]],
-  // Its own sandbox asks about the last one.
-  free: [['bash', { command: 'pnpm test' }], ['write', { file_path: 'x' }], ['str_replace_editor', { command: 'view', path: '../shared/x' }], ['write', { file_path: '../x' }]],
+  // Its own sandbox asks about the last two.
+  free: [['bash', { command: 'pnpm test' }], ['write', { file_path: 'x' }], ['str_replace_editor', { command: 'view', path: '../shared/x' }], ['write', { file_path: '../x' }], ['bash', { command: 'touch ../x' }]],
   reads: [['read', { file_path: 'x' }], ['bash', { command: 'git log' }]],
   writes: [
     ['write', { file_path: 'x' }],
@@ -177,7 +178,7 @@ test('DeepSeek: the question says what it is about, and nothing gets past it', a
   }
   // The user can switch its sandbox off.
   const bare = await open({ env: { FROM_HWYL: '1', MODE: 'danger-full-access' } })
-  assert.equal((await bare.send(use('write', { file_path: '../x' }))).text, 'refused')
+  for (const call of [['write', { file_path: '../x' }], ['bash', { command: 'touch ../x' }]]) assert.equal((await bare.send(use(...call))).text, 'refused')
 })
 
 test('DeepSeek: Stop ends the commands of its turn and no others, and all that was said is in the transcript', async () => {

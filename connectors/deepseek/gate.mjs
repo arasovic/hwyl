@@ -1,5 +1,8 @@
 // Hwyl's plugin inside DeepSeek Harness. run.mjs adds it with an overlay and talks with it over Node's IPC channel. It
 // asks before a tool runs, keeps a side chat to reading, adds the instructions, and lists the models.
+import { resolve } from 'node:path'
+
+import { changeQuestion } from '../../lib/changed.mjs'
 import { holds, isFree, patched, temporary } from '../../lib/inside.mjs'
 import { isReading, ONLY_READ } from '../../lib/reading.mjs'
 import { detailOf, isRisky, outsideQuestion, whereOf } from '../../lib/risky.mjs'
@@ -35,11 +38,13 @@ function isHeld(file, { mode, workspaceRoot, additionalWritableRoots = [] } = { 
 }
 
 function questionOf({ name: tool, arguments: args }, policy) {
+  const isOwn = file => isFree(file, process.cwd()) || isHeld(file, policy)
   const files = EDITS.get(tool)?.(args)
-  if (files && !(files.length && files.every(file => isFree(file, process.cwd()) || isHeld(file, policy)))) return outsideQuestion('DeepSeek', files, args)
+  if (files && !(files.length && files.every(isOwn))) return outsideQuestion('DeepSeek', files, args)
   const command = args?.[TYPED.get(tool)]
   if (typeof command === 'string' && isRisky(command)) return { command, title: 'DeepSeek wants to run a command' + whereOf(args.workdir, process.cwd()), detail: command }
-  if (SHELLS.has(tool) ? typeof command === 'string' : SAFE.has(tool)) return
+  if (SHELLS.has(tool) && typeof command === 'string') return changeQuestion('DeepSeek', command, resolve(args.workdir ?? ''), isOwn)
+  if (SAFE.has(tool)) return
   // A command that Hwyl cannot read gets no "always".
   return { tool: TYPED.has(tool) && typeof command !== 'string' ? undefined : tool, title: 'DeepSeek wants to use ' + tool, detail: detailOf(JSON.stringify(args ?? {})) }
 }
