@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
 
-import { isInside } from '../lib/inside.mjs'
+import { isFree, isInside } from '../lib/inside.mjs'
 
 // An edit in the project runs without a question. So what cannot be told, and what can make a tool run a program, is outside.
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'hwyl-inside-')))
@@ -26,6 +26,8 @@ beforeEach(() => {
 test('an edit is inside only when it ends up in the project, however its path is written', () => {
   all(true, ['file', 'new/deeper/file', 'deep/../file', '..new', 'deep/~', join(project, 'file'), 'file://' + project + '/new', 'FILE://' + project + '/new', '~/shop/new'])
   all(false, ['..', 'deep/../../file', root, join(root, 'shop-2', 'file'), '/etc/hosts', '~', '~/file', 'FILE:///etc/hosts', 'file:/etc/hosts'])
+  // The address ends at the "?", but some tools take it for a name that goes on.
+  all(false, ['file:' + project + '/new?' + '/..'.repeat(40) + '/new'])
   all(true, ['../file'], join(project, 'deep'))
   all(false, ['../../file'], join(project, 'deep'))
   all(true, ['../shop/file', join(project, 'file')], other)
@@ -111,4 +113,18 @@ test('a link in the settings of a tool is no reason to ask about every edit', ()
   again('.tool', 'Caf\u00e9-STRASSE')
   all(false, ['caf\u00e9-strasse/x', 'cafe\u0301-strasse/x', 'caf\u00e9-stra\u00dfe'], project, TOOL)
   all(true, ['caf\u00e9-strasse-2/x', 'deep/file'], project, TOOL)
+})
+
+test('an edit of a temporary file is free as well, but not one of what can run programs there', () => {
+  process.env.TMPDIR = join(root, 'tmp')
+  folders('../tmp/clone/.git')
+  symlinkSync(other, join(root, 'tmp', 'out'))
+  const free = (is, files, project) => files.forEach(file => assert.equal(isFree(file, project, project, TOOL), is, file))
+  free(true, ['file', '../tmp/x', join(root, 'tmp', 'new', 'x')], project)
+  free(false, ['../x', '.tool/x', '../tmp/clone/.tool/x', '../tmp/out/x'], project)
+  link('.tool', '../tmp/settings')
+  free(false, ['../tmp/settings/x'], project)
+  // The project itself can be a temporary folder.
+  free(true, ['x', '../x'], join(root, 'tmp', 'clone'))
+  free(false, ['.tool/x', '../../x'], join(root, 'tmp', 'clone'))
 })

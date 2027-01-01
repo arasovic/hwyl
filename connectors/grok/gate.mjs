@@ -4,9 +4,9 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { isInside } from '../../lib/inside.mjs'
+import { isFree, isInside } from '../../lib/inside.mjs'
 import { isReading, ONLY_READ } from '../../lib/reading.mjs'
-import { detailOf, isRisky } from '../../lib/risky.mjs'
+import { detailOf, isRisky, outsideQuestion } from '../../lib/risky.mjs'
 
 const SHELLS = new Set(['run_terminal_command', 'monitor'])
 const EDITS = new Set(['write', 'search_replace', 'hashline_edit'])
@@ -27,20 +27,29 @@ export function toolQuestion(tool, input) {
   return { tool: name || undefined, title: 'Grok wants to use ' + (name || 'an unknown tool'), detail: detailOf(JSON.stringify(input ?? {})) }
 }
 
-// A shell command is judged by what it says, an edit by where it goes, and every tool that is not known is asked about.
+// Grok takes spaces and quotes off both ends of a path.
+const bare = file => String(file).replace(/^[\s\u0085"']+|[\s\u0085"']+$/g, '')
+
+// A shell command is judged by what it says, an edit by where it goes, and every tool that is not known is asked about. A helper can
+// work in another folder than the chat.
 export function questionOf(tool, input, project, cwd = project) {
   const command = SHELLS.has(tool) ? input?.command : undefined
   if (typeof command === 'string') return isRisky(command) ? { command, title: 'Grok wants to run a command', detail: command } : undefined
-  const isOwnEdit = EDITS.has(tool) && (isInside(input?.file_path, project, cwd, GUARDED) || isPlan(input?.file_path, cwd))
+  const isOwn = file => isFree(file, project, cwd, GUARDED) || isPlan(file, cwd)
+  if (EDITS.has(tool)) return [input?.file_path, bare(input?.file_path)].every(isOwn) ? undefined : outsideQuestion('Grok', [cwd !== project && `In ${cwd}:`, input?.file_path], input)
   // A command that Hwyl cannot read gets no "always".
-  if (!SAFE.has(tool) && !isOwnEdit) return { ...toolQuestion(tool, input), ...(SHELLS.has(tool) && { tool: undefined }) }
+  if (!SAFE.has(tool)) return { ...toolQuestion(tool, input), ...(SHELLS.has(tool) && { tool: undefined }) }
 }
 
 export const isReadingCall = (tool, input) => (tool === 'run_terminal_command' ? isReading(input?.command) : READS.has(tool))
 
+// Grok passes the reason on to run.mjs, which learns from it where the call runs.
+const ASKED = 'Hwyl asks you about a call in '
+export const folderOf = reason => (reason?.startsWith(ASKED) ? reason.slice(ASKED.length) : undefined)
+
 function decide([mode, project], { toolName, toolInput, cwd }) {
   if (mode === 'aside') return isReadingCall(toolName, toolInput) ? { decision: 'defer' } : { decision: 'deny', reason: ONLY_READ }
-  return questionOf(toolName, toolInput, project, cwd) ? { decision: 'ask', reason: 'Hwyl asks you' } : { decision: 'defer' }
+  return questionOf(toolName, toolInput, project, cwd) ? { decision: 'ask', reason: ASKED + cwd } : { decision: 'defer' }
 }
 
 // As a hook it takes the call on stdin. When this fails, Grok does not run the call.

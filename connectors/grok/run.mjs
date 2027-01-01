@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { connect } from '../../lib/acp.mjs'
 import { cleanEnv } from '../../lib/marks.mjs'
 import { ONLY_READ } from '../../lib/reading.mjs'
-import { isReadingCall, questionOf, toolQuestion } from './gate.mjs'
+import { folderOf, isReadingCall, questionOf, toolQuestion } from './gate.mjs'
 
 const GATE = fileURLToPath(new URL('./gate.mjs', import.meta.url))
 const LIMIT_MS = 30_000
@@ -175,7 +175,7 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     const isHookAsking = !!_meta?.hookAsk
     if (isHalted || closing) return cancelled
     if (isAside) return !isHookAsking && isReadingCall(tool, input) ? select('allow_once') : refuse(ONLY_READ)
-    const question = questionOf(tool, input, cwd) ?? (isHookAsking ? toolQuestion(tool, input) : undefined)
+    const question = questionOf(tool, input, cwd, folderOf(_meta?.hookAsk?.reason)) ?? (isHookAsking ? toolQuestion(tool, input) : undefined)
     if (!question) return select('allow_once')
     let yes = false
     try {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { after, afterEach, test } from 'node:test'
@@ -43,10 +43,14 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
   turn = uuid
   process.stdout.write('not json\n')
   out({ type: 'command_lifecycle', command_uuid: uuid, state: 'started' })
+  out({ type: 'system', subtype: 'init', memory_paths: { auto: process.env.CLAUDE_CONFIG_DIR + '/projects/x/memory/', other: process.cwd() + '/.git/' } })
   answer(message.content)
 })
 `
 const folder = realpathSync(mkdtempSync(join(tmpdir(), 'claude-run-')))
+// What lies next to the project is not temporary here.
+mkdirSync((process.env.TMPDIR = join(folder, 'tmp')))
+process.env.CLAUDE_CONFIG_DIR = folder + '-config'
 writeFileSync(join(folder, 'claude'), STAND_IN)
 chmodSync(join(folder, 'claude'), 0o755)
 process.env.PATH = folder + delimiter + process.env.PATH
@@ -62,9 +66,10 @@ const open = async options => {
 
 keepsPromises('Claude', {
   open,
-  asked: [...['Bash', 'PowerShell', 'Monitor'].map(tool => ['git push', tool, { command: 'git push' }]), ['mcp__ops__run', 'mcp__ops__run', { command: 'ls' }]],
+  asked: [...['Bash', 'PowerShell', 'Monitor'].map(tool => ['git push', tool, { command: 'git push' }]), ['mcp__ops__run', 'mcp__ops__run', { command: 'ls' }], ['outside', 'Write', { file_path: '../x' }], ['outside', 'NotebookEdit', { notebook_path: '.git/x' }]],
   unread: [['Bash', { script: 'git push' }], ['Bash', { command: ['echo hi', 'git push'] }], ['PowerShell', { script: 'git push' }], ['Monitor', { script: 'git push' }]],
-  free: [['Bash', { command: 'pnpm test' }], ['Monitor', { ws: { url: 'ws://x.invalid' } }], ['Edit', { file_path: 'x' }], ['Agent', { prompt: 'git push' }]],
+  // The last two are its own notes.
+  free: [['Bash', { command: 'pnpm test' }], ['Monitor', { ws: { url: 'ws://x.invalid' } }], ['Edit', { file_path: 'x' }], ['Agent', { prompt: 'git push' }], ['Write', { file_path: folder + '-config/projects/x/memory/fact.md' }], ['Write', { file_path: folder + '-config/plans/x.md' }]],
   reads: [['Read', { file_path: 'x' }], ['Bash', { command: 'git log' }]],
   writes: [['Write', { file_path: 'x' }], ['Bash', { command: 'touch x' }], ['Bash', { command: 'git log', run_in_background: true }], ['Agent', { prompt: 'x' }]],
 })

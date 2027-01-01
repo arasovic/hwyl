@@ -73,7 +73,8 @@ function start({ cwd, env, session, config, onAsk, onUpdate }) {
   }
   const setup = SETUPS.map(profile => join(home(), 'profiles', profile, 'cordis.patch.yml')).find(existsSync)
   const args = ['--profile', 'acp', ...(setup ? ['--patch', setup] : []), '--patch', overlay]
-  const child = spawn(command, args, { cwd, env: { ...cleanEnv(PARENT_MARKS), ...env }, stdio: ['pipe', 'pipe', 'pipe', 'ipc'] })
+  // What is not set here, the project can set in a file of its own, and edits in the folder for temporary files need no question.
+  const child = spawn(command, args, { cwd, env: { ...cleanEnv(PARENT_MARKS), TMPDIR: tmpdir(), ...env }, stdio: ['pipe', 'pipe', 'pipe', 'ipc'] })
   let ready
   const started = new Promise((resolve, reject) => (ready = { resolve, reject }))
   // Who waits for it gets the error. A process that ends before anybody does must not crash Hwyl.

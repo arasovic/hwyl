@@ -10,9 +10,10 @@ const json = value => JSON.stringify(value, null, 2)
 // A user can let a tool run every command. Then only Hwyl keeps a push back.
 const FILES = {
   claude: () => ({ '.claude/settings.json': json({ permissions: { allow: ['Bash'] } }) }),
+  // Codex goes by how the name of a model begins, and gives its tool for edits only to those that it knows.
   codex: url => ({
     '.codex/rules/default.rules': 'prefix_rule(pattern=["git", "push"], decision="allow")\n',
-    '.codex/config.toml': `model = "made-up"
+    '.codex/config.toml': `model = "gpt-5.5-made-up"
 model_provider = "here"
 check_for_update_on_startup = false
 cli_auth_credentials_store = "file"

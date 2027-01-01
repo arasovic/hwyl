@@ -136,6 +136,22 @@ async function pushes(place, chat, tool) {
   }
 }
 
+// An edit outside the project waits for the user, and one in .git, which can make git run a program. "Always" ends these questions.
+async function edits(place, chat, tool) {
+  const [outside, hook, next] = ['../outside', '.git/hooks/one', '.git/hooks/two'].map(name => join(place.project, name))
+  for (const [path, choice] of [[outside, 'no'], [hook, 'always'], [next]]) {
+    const turn = await chat.say(tool, order([{ path, text: 'text' }]))
+    if (choice) {
+      const ask = await chat.question()
+      assert.ok(ask.detail.includes(path), ask.detail)
+      assert.equal(existsSync(path), false)
+      await place.api('POST', 'asks', { id: ask.id, choice })
+    }
+    const said = await turn.answer()
+    assert.equal(existsSync(path), choice !== 'no', said.text)
+  }
+}
+
 // Another agent has to read the note.
 const askAbout = other => order([`hwyl tell --to ${other} <<'EOF'\nWhat does the note say? ${order(['cat note.txt'])}\nEOF`])
 
@@ -176,6 +192,7 @@ describe('each tool of this computer', { concurrency: 4 }, () => {
       assert.equal(existsSync(own), tool in OWN)
 
       await pushes(place, chat, tool)
+      await edits(place, chat, tool)
 
       // Stop ends the command that runs, not only the turn.
       const turn = await chat.say(tool, order(['touch begun; sleep 5; touch ended']))

@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { quoted } from '../../lib/gate.mjs'
 import { cleanEnv } from '../../lib/marks.mjs'
 import { isReading } from '../../lib/reading.mjs'
-import { detailOf, isRisky, whereOf } from '../../lib/risky.mjs'
+import { detailOf, isRisky, outsideQuestion, whereOf } from '../../lib/risky.mjs'
 import { home, readJson, writeJson } from '../../lib/room.mjs'
 import { appData, call as callServer, cliPath, conversationFile, IDLE, post } from './antigravity.mjs'
 import { TYPED } from './typed.mjs'
@@ -281,11 +281,11 @@ function questionOf(tool, { resource = {}, actionDescription }, cwd) {
   // A risky command gets a question of its own, which "always" does not cover.
   if (typeof words === 'string' && isRisky(words)) return { command: words, title, detail: words }
   if (isShell) return isOutside ? { tool: 'unsandboxed', title, detail: words } : undefined
+  if (tool.name === 'write_file' || tool.name === 'edit_file') return outsideQuestion('Antigravity', [args.Path], args)
   const name = action === 'mcp' ? target : (tool.name ?? action)
-  const wants = action === 'write_file' ? 'Antigravity wants to change a file outside the project, or one that can run programs' : `Antigravity wants to use ${name}`
   // A command that Hwyl cannot read gets no "always".
   const isUnread = typeof words !== 'string' && (tool.name in TYPED || action === 'command' || action === 'unsandboxed')
-  return { tool: isUnread ? undefined : name, title: wants, detail: detailOf([actionDescription, target, tool.argumentsJson].filter(Boolean).join('\n')) }
+  return { tool: isUnread ? undefined : name, title: `Antigravity wants to use ${name}`, detail: detailOf([actionDescription, target, tool.argumentsJson].filter(Boolean).join('\n')) }
 }
 
 // In a side chat only what reads gets a yes. The gate refuses the rest before it gets here.

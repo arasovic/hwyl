@@ -1,12 +1,14 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { accessSync, constants, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, delimiter, join } from 'node:path'
 
 import { exchange } from '../../lib/exchange.mjs'
+import { isFree, isInside } from '../../lib/inside.mjs'
 import { cleanEnv } from '../../lib/marks.mjs'
 import { isReading, ONLY_READ } from '../../lib/reading.mjs'
-import { isRisky, whereOf } from '../../lib/risky.mjs'
+import { isRisky, outsideQuestion, whereOf } from '../../lib/risky.mjs'
 
 const KILL_MS = 3000
 const TRACED = ['system', 'assistant', 'user', 'result']
@@ -49,15 +51,18 @@ const SHELLS = ['Bash', 'PowerShell', 'Monitor']
 const runsUnread = (tool, input) => SHELLS.includes(tool) && !(tool === 'Monitor' && input.ws) && typeof input.command !== 'string'
 const needsUser = (tool, input) => tool.startsWith('mcp__') || runsUnread(tool, input) || isRisky(String(input.command ?? ''))
 
+const EDITS = ['Edit', 'Write', 'NotebookEdit']
+const fileOf = input => input.file_path ?? input.notebook_path
+
 // In a side chat only these run. The others stay in the list of tools, because another list makes Claude read the whole conversation again.
 const READS = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch', 'ToolSearch']
 const canAside = (tool, input) => READS.includes(tool) || (tool === 'Bash' && !input?.run_in_background && isReading(input?.command))
 // The work that a chat is there for. When Claude Code asks about another of its tools, the user answers: some publish, or start
 // an agent somewhere else, and the list of risky commands does not know the words of PowerShell.
-const WORKS = [...READS, 'Bash', 'Monitor', 'Edit', 'Write', 'NotebookEdit', 'Agent', 'Task', 'Skill', 'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree']
+const WORKS = [...READS, ...EDITS, 'Bash', 'Monitor', 'Agent', 'Task', 'Skill', 'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree']
 
 function activity(tool, input = {}) {
-  const path = input.file_path ?? input.notebook_path
+  const path = fileOf(input)
   const file = path ? basename(path) : ''
   const text = {
     Read: () => `Reading ${file}`,
@@ -98,6 +103,10 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   const asking = new Set()
   // Claude stays where a "cd" went, and says only in its hook where a call will run.
   const folders = new Map()
+  const config = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
+  // The folders of its plans and of what its helpers remember. It asks nobody about them.
+  const notes = new Set(['plans', 'agent-memory'].map(name => join(config, name)))
+  const isOutside = (tool, input, folder = usual) => EDITS.includes(tool) && !isFree(fileOf(input), usual, folder) && ![...notes].some(place => isInside(fileOf(input), place, folder))
   const initId = randomUUID()
   const ready = Promise.withResolvers()
   const exited = Promise.withResolvers()
@@ -122,15 +131,17 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
 
   async function permit(requestId, { tool_name: tool, tool_use_id: use, input, title: heading, description }) {
     if (isAside) return respond(requestId, canAside(tool, input) ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: ONLY_READ })
-    const where = whereOf(folders.get(use), usual)
+    const folder = folders.get(use)
+    const where = whereOf(folder, usual)
     folders.delete(use)
-    let isAllowed = WORKS.includes(tool) && !needsUser(tool, input)
+    const isAway = isOutside(tool, input, folder)
+    let isAllowed = WORKS.includes(tool) && !needsUser(tool, input) && !isAway
     if (!isAllowed) {
       if (!tool || !input) throw new Error('nothing to show the user')
       asking.add(requestId)
       // What another tool does with a field of this name is not known. An "always" for PowerShell does not cover a push.
       const isCommand = SHELLS.includes(tool) && needsUser(tool, input)
-      const question = isCommand && typeof input.command === 'string'
+      const question = isAway ? outsideQuestion('Claude', [fileOf(input)], input) : isCommand && typeof input.command === 'string'
         ? { command: input.command, title: (heading ?? 'Claude wants to run a command') + where, detail: input.command }
         : { tool: isCommand ? undefined : tool, title: `Claude wants to use ${tool}`, detail: [JSON.stringify(input), heading, description].filter(Boolean).join('\n') }
       isAllowed = await Promise.resolve().then(() => ask(question)).catch(() => false)
@@ -148,7 +159,7 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
         const { tool_name, tool_input, tool_use_id, cwd: folder } = request.input
         // This also holds back what the user's own rules allow.
         if (isAside) return respond(request_id, { hookSpecificOutput: { hookEventName: 'PreToolUse', ...(canAside(tool_name, tool_input) ? { permissionDecision: 'allow' } : { permissionDecision: 'deny', permissionDecisionReason: ONLY_READ }) } })
-        if (!needsUser(tool_name, tool_input)) return respond(request_id, {})
+        if (!needsUser(tool_name, tool_input) && !isOutside(tool_name, tool_input, folder)) return respond(request_id, {})
         folders.set(tool_use_id, folder)
       } catch {}
       // "ask" sends the call to can_use_tool even when an allow rule covers it. Deny rules still win.
@@ -160,6 +171,8 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   function read(message) {
     const { type } = message
     if (TRACED.includes(type) && !NOISE.test(message.subtype)) onEvent?.(message)
+    // The folder of its own memory. The settings of a project can name any other one here.
+    if (message.subtype === 'init') Object.values(message.memory_paths ?? {}).filter(path => basename(path) === 'memory' && isInside(path, join(config, 'projects'))).forEach(path => notes.add(path))
     if (type === 'control_request') return control(message)
     if (type === 'control_cancel_request') return asking.delete(message.request_id)
     if (type === 'control_response' && message.response.request_id === initId) {

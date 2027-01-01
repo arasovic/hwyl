@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { isInside } from '../../lib/inside.mjs'
+import { isFree } from '../../lib/inside.mjs'
 import { isReading, ONLY_READ } from '../../lib/reading.mjs'
 
 const NOBODY = 'Nobody can answer here. Put the question in your final message.'
@@ -32,7 +32,7 @@ function decide({ toolCall: { name, args = {} }, cwd = '.', workspacePaths = [],
   if (name === 'ask_question') return { decision: 'deny', reason: NOBODY }
   if (FREE.includes(name) || (name === 'manage_task' && TASK_ACTIONS.includes(args.Action)) || (name === 'schedule' && isShortTimer(args))) return ALLOW
   // Edits in the project, and in the notes of the conversation, need no question. The engine's own settings are not relied on.
-  if (WRITES.includes(name) && [...workspacePaths, join(brain, conversationId)].some(folder => isInside(args.Path, folder, cwd, GUARDED))) return ALLOW
+  if (WRITES.includes(name) && [...workspacePaths, join(brain, conversationId)].some(folder => isFree(args.Path, folder, cwd, GUARDED))) return ALLOW
   return { decision: 'force_ask', reason: 'Hwyl asks the user' }
 }
 

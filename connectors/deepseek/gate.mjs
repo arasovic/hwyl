@@ -1,7 +1,8 @@
 // Hwyl's plugin inside DeepSeek Harness. run.mjs adds it with an overlay and talks with it over Node's IPC channel. It
 // asks before a tool runs, keeps a side chat to reading, adds the instructions, and lists the models.
+import { holds, isFree, patched, temporary } from '../../lib/inside.mjs'
 import { isReading, ONLY_READ } from '../../lib/reading.mjs'
-import { detailOf, isRisky, whereOf } from '../../lib/risky.mjs'
+import { detailOf, isRisky, outsideQuestion, whereOf } from '../../lib/risky.mjs'
 
 const REFUSED = 'The user did not allow this.'
 const NOT_ASKED = 'Hwyl could not ask the user, so this did not run.'
@@ -10,13 +11,32 @@ const SHELLS = new Set(['bash', 'pwsh'])
 const TYPED = new Map([['bash', 'command'], ['pwsh', 'command'], ['terminal_send', 'text'], ['run_code', 'code']])
 // The tools that change nothing.
 const READS = new Set('read read_image glob grep web_fetch web_search skill job_list job_output list_agents list_subagent_models get_goal schedule_list schedule_view session_search session_trace session_event_read session_event_search session_event_trace terminal_list terminal_read list_mcp_resources list_mcp_resource_templates read_mcp_resource'.split(' '))
-// The tools that need no question. A shell command is judged by what it says, and every other tool is asked about.
-const SAFE = new Set([...READS, ...'write edit apply_patch str_replace_editor todo_write create_goal update_goal job_kill wait_agent send_message interrupt_agent subagent subagent_fork ask_user_question exit_plan_mode present'.split(' ')])
+// The tools that change files, and the files.
+const EDITS = new Map([
+  ['write', args => [args?.file_path]],
+  ['edit', args => [args?.file_path]],
+  ['str_replace_editor', args => (args?.command === 'view' ? undefined : [args?.path])],
+  ['apply_patch', args => patched(args?.input)],
+])
+// The tools that need no question. A shell command is judged by what it says, an edit by its files, and every other tool is asked about.
+const SAFE = new Set([...READS, ...EDITS.keys(), ...'todo_write create_goal update_goal job_kill wait_agent send_message interrupt_agent subagent subagent_fork ask_user_question exit_plan_mode present'.split(' ')])
 
 export const name = 'hwyl-gate'
 export const inject = ['agentDefaultModel', 'llm', 'sessions', 'systemPrompt', 'tools']
 
-function questionOf({ name: tool, arguments: args }) {
+// Whether DeepSeek Harness asks about an edit by itself. Its sandbox does, unless the file is in a folder that it lets through, such as
+// the .git that a worktree shares with its repository. The user may also have switched it off.
+function isHeld(file, { mode, workspaceRoot, additionalWritableRoots = [] } = { mode: 'danger-full-access' }) {
+  try {
+    return mode !== 'danger-full-access' && ![workspaceRoot, ...additionalWritableRoots, ...temporary()].some(folder => holds(folder, file))
+  } catch {
+    return false
+  }
+}
+
+function questionOf({ name: tool, arguments: args }, policy) {
+  const files = EDITS.get(tool)?.(args)
+  if (files && !(files.length && files.every(file => isFree(file, process.cwd()) || isHeld(file, policy)))) return outsideQuestion('DeepSeek', files, args)
   const command = args?.[TYPED.get(tool)]
   if (typeof command === 'string' && isRisky(command)) return { command, title: 'DeepSeek wants to run a command' + whereOf(args.workdir, process.cwd()), detail: command }
   if (SHELLS.has(tool) ? typeof command === 'string' : SAFE.has(tool)) return
@@ -48,6 +68,8 @@ export function apply(ctx, { aside, isListing, instructions }) {
   let asked = 0
   let jobsBefore = new Set()
 
+  const policyOf = ({ agent }) => ctx.get('sandboxPolicy')?.resolve({ session: agent?.session })
+
   const ask = (question, signal) => new Promise(resolve => {
     if (!process.connected || signal?.aborted) return resolve(false)
     const id = ++asked
@@ -68,7 +90,7 @@ export function apply(ctx, { aside, isListing, instructions }) {
     calls.set(exec.callId, exec.arguments)
     if (aside) return isReadingCall(exec) ? next() : { kind: 'deny', reason: ONLY_READ }
     const decision = await next()
-    const question = ['allow', 'ask'].includes(decision.kind) ? questionOf(exec) : undefined
+    const question = ['allow', 'ask'].includes(decision.kind) ? questionOf(exec, policyOf(exec)) : undefined
     if (!question) return decision
     if (!(await ask(question, exec.signal))) return exec.signal?.aborted ? { kind: 'cancel' } : { kind: 'deny', reason: REFUSED }
     cleared.add(exec)
@@ -78,7 +100,7 @@ export function apply(ctx, { aside, isListing, instructions }) {
   // Runs after every listener of "tools/pre-execute", so it holds also where one of them never let ours run.
   ctx.tools.guard(exec => {
     if (aside) return isReadingCall(exec) ? undefined : ONLY_READ
-    if (!cleared.has(exec) && questionOf(exec)) return NOT_ASKED
+    if (!cleared.has(exec) && questionOf(exec, policyOf(exec))) return NOT_ASKED
   })
 
   // What DeepSeek Harness wants a yes for itself, such as leaving its sandbox. Also for its helpers.

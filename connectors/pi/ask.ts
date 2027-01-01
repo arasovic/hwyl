@@ -1,17 +1,20 @@
 // Loaded only by run.mjs (pi -e). Pi has no permission system, so this is where Hwyl asks the user.
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 
+import { isFree } from '../../lib/inside.mjs'
 import { isReading, ONLY_READ } from '../../lib/reading.mjs'
-import { detailOf, isRisky } from '../../lib/risky.mjs'
+import { detailOf, isRisky, outsideQuestion } from '../../lib/risky.mjs'
 
 // Pi's own tools, and the search and web lookup tools of pi-fff and pi-web-access. Anything else has unknown effects.
 const READS = ['read', 'grep', 'find', 'ls', 'tool_search', 'ffgrep', 'fffind', 'fff-multi-grep', 'web_search', 'fetch_content', 'get_search_content', 'source_check']
 const SAFE = new Set([...READS, 'edit', 'write', 'codemode'])
 
-function question(tool: string, input: Record<string, unknown>) {
+function question(tool: string, input: Record<string, unknown>, project: string) {
   const isShell = tool === 'bash' || tool === 'powershell'
   const command = isShell ? input.command : undefined
   if (typeof command === 'string') return isRisky(command) ? { command, title: 'Run a risky command', detail: command } : undefined
+  // An older Pi leaves out an "@" at the start of a path.
+  if ((tool === 'edit' || tool === 'write') && ![input.path, String(input.path).replace(/^@/, '')].every(file => isFree(file, project))) return outsideQuestion('Pi', [input.path], input)
   // A command that Hwyl cannot read gets no "always".
   if (!SAFE.has(tool)) return { tool: isShell ? undefined : tool, title: `Use the tool ${tool}`, detail: detailOf(JSON.stringify(input)) }
 }
@@ -27,7 +30,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on('tool_call', async (event, ctx) => {
     if (process.env.HWYL_ASIDE) return canAside(event.toolName, event.input as Record<string, unknown>) ? undefined : { block: true, reason: ONLY_READ }
-    const asked = question(event.toolName, event.input as Record<string, unknown>)
+    const asked = question(event.toolName, event.input as Record<string, unknown>, ctx.cwd)
     if (asked && !(await ctx.ui.confirm('hwyl:ask', JSON.stringify(asked)))) return { block: true, reason: 'The user said no.' }
   })
 }

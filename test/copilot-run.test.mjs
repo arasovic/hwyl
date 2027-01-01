@@ -31,7 +31,7 @@ async function use(toolName, toolArgs, more) {
   if (said === 'deny') return 'refused'
   // A yes of the hook would count more than what the user denies.
   if (said === 'allow') return 'past the rules of the user'
-  const kind = more?.kind ?? (said === 'ask' ? 'hook' : { bash: 'shell', view: 'read', create: 'write' }[toolName])
+  const kind = more?.kind ?? (said === 'ask' ? 'hook' : { bash: 'shell', view: 'read', create: 'write', apply_patch: 'write' }[toolName])
   const permissionRequest = { kind, toolCallId: id, ...(kind === 'shell' ? { fullCommandText: toolArgs.command } : { toolName, toolArgs }), ...more }
   const isAllowed = await new Promise(resolve => (waiting.set(id, resolve), event('permission.requested', { requestId: id, permissionRequest })))
   if (isAllowed) ran.push(toolName)
@@ -144,9 +144,15 @@ const open = async options => {
 
 keepsPromises('Copilot', {
   open,
-  asked: [['git push', 'bash', { command: 'git push' }], ['store_memory', 'store_memory', { fact: 'x' }]],
+  asked: [
+    ['git push', 'bash', { command: 'git push' }],
+    ['store_memory', 'store_memory', { fact: 'x' }],
+    ['outside', 'create', { path: '../x' }],
+    // Copilot takes this for two files.
+    ['outside', 'apply_patch', '*** Begin Patch\n*** Add File: x\r*** Add File: ../x\n+y\n*** End Patch'],
+  ],
   unread: [['bash', { script: 'git push' }], ['bash', { command: ['git', 'push'] }], [null, { command: 'git push' }]],
-  free: [['bash', { command: 'pnpm test' }], ['create', { path: 'x' }]],
+  free: [['bash', { command: 'pnpm test' }], ['create', { path: 'x' }], ['apply_patch', '*** Begin Patch\r\n*** Add File: x\r\n+y\r\n*** End Patch']],
   reads: [['view', { path: 'x' }], ['bash', { command: 'git log' }]],
   writes: [['create', { path: 'x' }], ['bash', { command: 'touch x' }], ['bash', { command: 'git log', mode: 'async' }], ['bash', { command: 'git log', detach: true }]],
 })
@@ -218,6 +224,8 @@ test('Copilot: a side chat goes on in a copy, which goes with it, and a chat in 
   assert.deepEqual(files(join(temporary, ...readdirSync(temporary))), copy)
   await aside.close()
   assert.deepEqual([files(home), readdirSync(temporary)], [before, []])
-  await open({ session: 's1' })
+  const agent = await open({ session: 's1' })
   assert.equal(files(home)['session-state/s1/events.jsonl'], 'one\n{"halfsession.resume')
+  // Its plan is there too, and is not asked about.
+  assert.equal((await agent.send(use('create', { path: join(home, 'session-state', 's1', 'plan.md') }))).text, 'ran')
 })
