@@ -16,8 +16,10 @@ To update, run these. A session that is open in one of your agents sees the new 
 ```sh
 npm install -g hwyl@latest
 hwyl setup
-hwyl close
+hwyl open
 ```
+
+The page tells you when a newer version is out. For that, Hwyl asks npm when you open the page, and once a day while it stays open. The request says nothing about you or your chats, and npm sees your IP address as it does with `npm install`. To switch it off, run `hwyl close` and open Hwyl again with `NO_UPDATE_NOTIFIER=1` set. A copy from git does not ask.
 
 To remove Hwyl:
 

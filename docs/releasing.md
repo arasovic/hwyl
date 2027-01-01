@@ -14,6 +14,8 @@ A tag that starts with `v` publishes. The `Release` workflow runs all of CI on t
 
 npm never takes the same version twice, so a mistake needs a new one. When a run fails halfway, run it again. It skips what is already published.
 
+Every open Hwyl names the new version within a day and links to its GitHub release, so write there what is new.
+
 ## The website
 
 `npx wrangler deploy` publishes `site/` to [hwyl.dev](https://hwyl.dev). Run it on `main` after CI, signed in to the Cloudflare account that has the domain. `wrangler.jsonc` names the address, and `site/_headers` says what Cloudflare sends with every file.

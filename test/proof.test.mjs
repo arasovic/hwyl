@@ -220,13 +220,41 @@ test('Hwyl goes on when an app hangs up on it at once', async t => {
   for (let times = 0; times < 30; times++) assert.equal((await fetch(place + 'api/folders', { headers: { authorization: page.key } })).status, 200)
 })
 
-test('after an update Hwyl hands out its own page until it closes', async t => {
+test('the page names a newer version until it is installed, and the Hwyl that still runs then hands out its own page', async t => {
   const from = join(root, 'copy')
-  for (const name of ['connectors', 'lib', 'package.json', 'page']) cpSync(inRepo(name), join(from, name), { recursive: true })
-  const { place } = await serve(t, { from })
+  for (const name of ['connectors', 'lib', 'page']) cpSync(inRepo(name), join(from, name), { recursive: true })
+  const install = version => writeFileSync(join(from, 'package.json'), JSON.stringify({ type: 'module', version }))
+  // Stands for npm, and says when it is asked.
+  const preload = "const real = fetch; globalThis.fetch = (url, ...more) => (url === 'https://registry.npmjs.org/hwyl/latest' ? (console.error('asked'), Promise.resolve(Response.json({ version: '0.10.0' }))) : real(url, ...more));"
+  let heard = ''
+  const start = async settings => {
+    const { page, place, child, stop } = await serve(t, { preload, ...settings })
+    child.stderr.on('data', text => (heard += text))
+    return { place, stop, update: async () => (await (await fetch(place + 'api/state', { headers: { authorization: page.key } })).json()).update }
+  }
+  // A copy from git does not ask, and neither does one whose user switched it off.
+  for (const settings of [{}, { from, NO_UPDATE_NOTIFIER: '1' }]) {
+    install('0.9.0')
+    const { update, stop } = await start(settings)
+    // Nor does it name itself when the user goes back to an older one.
+    install('0.8.0')
+    assert.equal(await update(), undefined)
+    await stop()
+  }
+  assert.doesNotMatch(heard, /asked/)
+  install('0.9.0')
+  const { place, update } = await start({ from })
+  // The page does not wait for npm.
+  let found = await update()
+  assert.equal(found, undefined)
+  while (!found) found = await update()
+  assert.equal(found, '0.10.0')
   const script = async () => (await fetch(new URL('tick.js', place))).text()
   const before = await script()
   writeFileSync(join(from, 'page', 'tick.js'), 'of the next version')
-  writeFileSync(join(from, 'package.json'), '{"version":"99.0.0"}')
+  install('0.10.0')
   assert.equal(await script(), before)
+  assert.equal(await update(), undefined)
+  // The page wants the state each second.
+  assert.equal(heard.match(/asked/g).length, 1)
 })

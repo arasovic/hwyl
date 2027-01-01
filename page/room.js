@@ -507,6 +507,8 @@ function show(next) {
   const now = JSON.stringify([here, rest, seen, next.members.map(({ pending }) => pending && Date.now() - pending.at > SLOW_MS)])
   if (now === shown) return countOn()
   shown = now
+  at('update').hidden = !state.update
+  at('update').firstChild.textContent = `Hwyl ${state.update} is out`
   at('start').hidden = !!here
   for (const id of ['title', 'archive', 'open-side', 'side']) at(id).hidden = !here
   if (here && document.activeElement !== at('title')) at('title').value = chatOf(here).title
@@ -925,6 +927,18 @@ at('save-wishes').addEventListener('click', async () => {
   } catch (error) {
     at('wishes-note').textContent = error.message
   }
+})
+
+// A newer version of Hwyl.
+at('update').addEventListener('click', () => {
+  at('update-title').textContent = at('update').firstChild.textContent
+  at('update-news').href = `https://github.com/arasovic/hwyl/releases/tag/v${state.update}`
+  at('copy-update').textContent = 'Copy'
+  at('update-dialog').showModal()
+})
+at('copy-update').addEventListener('click', async () => {
+  await navigator.clipboard.writeText(at('update-command').textContent)
+  at('copy-update').textContent = 'Copied'
 })
 
 // Choosing the model of an agent in this chat, or with no id of the next one that is started.

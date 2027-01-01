@@ -15,6 +15,7 @@
     <button id="new" type="button">New chat</button>
     <nav id="projects" aria-label="Projects"></nav>
     <p id="bell-note" role="status" hidden></p>
+    <button id="update" type="button" hidden><span></span> <u>Update</u></button>
     <footer><button id="add-project" type="button">Add a project</button><button id="open-wishes" type="button">Instructions</button></footer>
   </aside>
   <main>
@@ -103,6 +104,13 @@
     <textarea id="wishes" rows="9" aria-label="Instructions" placeholder="Claude writes the code. Codex reviews it. Pi writes the tests."></textarea>
     <p id="wishes-note" role="status"></p>
     <button id="save-wishes" type="button">Save</button>
+  </dialog>
+  <dialog id="update-dialog" closedby="any">
+    <header><h2 id="update-title"></h2><button type="button" class="close" aria-label="Close">×</button></header>
+    <p>Run this in a terminal. Your chats stay, side chats end, and agents at work finish first.</p>
+    <!-- hwyl setup fails when one of the tools does, and Hwyl has to open all the same. -->
+    <pre id="update-command">npm install -g hwyl@latest &amp;&amp; hwyl setup; hwyl open</pre>
+    <footer><a id="update-news" target="_blank" rel="noreferrer">What is new</a><button id="copy-update" type="button">Copy</button></footer>
   </dialog>
   <dialog id="agent-dialog" closedby="any">
     <header><h2 id="agent-name"></h2><button type="button" class="close" aria-label="Close">×</button></header>
