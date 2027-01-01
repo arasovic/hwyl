@@ -18,6 +18,6 @@ npm never takes the same version twice, so a mistake needs a new one. When a run
 
 `npx wrangler deploy` publishes `site/` to [hwyl.dev](https://hwyl.dev). Run it on `main` after CI, signed in to the Cloudflare account that has the domain. `wrangler.jsonc` names the address, and `site/_headers` says what Cloudflare sends with every file.
 
-`site/privacy.html` says what the site stores and who gets data. Change it together with the site, and keep Network Error Logging and Web Analytics off for the domain in Cloudflare.
+`site/privacy.html` says what the site stores and who gets data. Change it together with the site, and keep Network Error Logging off for the domain in Cloudflare. Cloudflare can also add the script of Web Analytics by itself. The header in `site/_headers` stops it.
 
 `npx wrangler dev` serves the site with the same headers on your computer.
