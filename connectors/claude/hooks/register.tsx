@@ -32,14 +32,14 @@ const RISKY = [
   /\bcurl\b(?:"[^"]*"|'[^']*'|[^|;&"']){0,300}?\s(?:-X\s*|--request[\s=])DELETE\b/i,
   /(?<!--)\brm\s+(?:[^|;&\n]{0,300}\s)?-(?:\w{0,20}[rR]|-recursive)|\bfind\s(?:[^|;&\n]{0,300}\s)?-(?:delete|exec(?:dir)?\s+(?:\S*\/)?(?:rm|unlink|shred))\b|\bxargs\s(?:[^|;&\n]{0,300}\s)?rm\b|\brsync\s(?:[^|;&\n]{0,300}\s)?--delete/,
   /\bgit\b[^|;&]{0,300}\s(?:reset\s[^|;&]{0,300}--hard|clean\s[^|;&]{0,300}-\w{0,20}f|branch\s[^|;&]{0,300}(?:-D\b|--delete\s+--force|--force\s+--delete)|tag\s+(?:-d|--delete)\b|stash\s+(?:drop|clear)|worktree\s+remove\s[^|;&]{0,300}(?:-f|--force))/,
-  /\bgit\b[^|;&]{0,300}\s(?:checkout|restore(?!\s+--staged\s+(?:--\s+)?\.(?:\s|$)))\s+(?:[^|;&\n]{0,300}\s)?\.(?:\s|$)/,
+  /\bgit\b[^|;&]{0,300}\s(?:checkout|restore(?!\s+--staged\s+(?:--\s+)?\.(?![^|;&\n]{0,300}\s-)(?:\s|$)))\s+(?:[^|;&\n]{0,300}\s)?\.(?:\s|$)/,
   /\b(?:drop|truncate)\s+(?:table|database|schema)\b|\bdelete\s+from\b|\b(?:dropdb|flushall|flushdb)\b|\bdb:(?:drop|reset)\b/i,
   /\bprisma\s+(?:migrate\s+(?:reset|deploy)|db\s+push)\b|\bdrizzle-kit\s+push\b|\bsupabase\s+db\s+(?:push|reset)\b/,
   // This can also answer what OpenCode asks the user.
   /\bopencode["']?(?:\s+-\S+(?:\s+(?!-)\S+)?){0,20}\s+api\s+(?!\s|(?:get|head|options)\s)/i,
 ]
-// A "\" at the end of a line, in PowerShell a " `", joins it with the next one, and agents write long commands like that.
-export const isRisky = (command: string) => RISKY.some(pattern => pattern.test(command.replace(/(?: ?\\|(?<= )`)\n[ \t]*/g, ' ')))
+// A "\" at the end of a line joins it with the next one, and so does a " `" in PowerShell and a " ^" in cmd. Nobody says which of them runs it, so both ways count.
+export const isRisky = (command: string) => [/ ?\\\n[ \t]*/g, /(?: ?\\|(?<=[ \t])[`^])\r?\n[ \t]*/g].some(end => RISKY.some(pattern => pattern.test(command.replace(end, ' '))))
 
 // Copies too, from lib/gate.mjs.
 const TELL = /\bhwyl\b(?!\s+reply\b)(?:\\\n|[^|;&\n]){0,300}?\btell\b/i
