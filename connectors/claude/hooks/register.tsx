@@ -19,9 +19,9 @@ export const DENY =
 const RISKY = [
   /\bgit(?:\s+(?:-[Cc]|--git-dir|--work-tree|--namespace)\s+(?:"[^"]*"|'[^']*'|[^\s"'])+|\s+(?!(?:-[Cc]|--git-dir|--work-tree|--namespace)\s)-[\w-]+(?:=\S+)?){0,20}\s+(?:(?:subtree|lfs)\s+)?push\b/,
   /\b(?:gh|glab)(?:\s+(?:-R|--repo)[\s=]\S+){0,3}\s+(?:(?:[\w-]+\s+)?(?:merge|delete)|release\s+(?:create|edit|upload)|workflow\s+run|gist\s+create|repo\s+(?:create|edit|archive|rename))\b/,
-  /\bgh\s+api\b(?:"[^"]*"|'[^']*'|[^|;&"']){0,300}?\s(?:-X|--method)[\s=]*(?:DELETE|PUT|POST|PATCH)\b/i,
+  /\bgh\s+api\b(?:"[^"]*"|'[^']*'|[^|;&"'\n]){0,300}?\s(?:-X|--method)[\s=]*(?:DELETE|PUT|POST|PATCH)\b/i,
   // With a field and no method, "gh api" sends a POST.
-  /\bgh\s+api\b(?!\s+graphql\b)(?!(?:"[^"]*"|'[^']*'|[^|;&"']){0,300}?\s(?:-X|--method)[\s=]*GET\b)(?:"[^"]*"|'[^']*'|[^|;&"']){0,300}?\s(?:-[fF]|--(?:raw-)?field|--input)\b/,
+  /\bgh\s+api\b(?!\s+graphql\b)(?!(?:"[^"]*"|'[^']*'|[^|;&"'\n]){0,300}?\s(?:-X|--method)[\s=]*GET\b)(?:"[^"]*"|'[^']*'|[^|;&"'\n]){0,300}?\s(?:-[fF]|--(?:raw-)?field|--input)\b/,
   /\bgh\s+api\s[^|;&]{0,300}\bgraphql\b[^]{0,2000}\bmutation\b/,
   /\b(?:npm|pnpm|yarn|bun|cargo)(?:\s+-\S+(?:\s+(?!-)\S+)?){0,20}(?:\s+(?:run|npm|workspace\s+\S+)(?:\s+-\S+(?:\s+(?!-)\S+)?){0,20})?\s+(?:(?:un)?publish|deprecate|deploy|release)\b/,
   /\b(?:changeset|lerna|jsr|vsce|ovsx|poetry|uv|hatch|flit|gradlew?|mvnw?|sbt|gem|nuget|helm)\s(?:[^|;&\n]{0,300}\s)?(?:publish|push|deploy)\b|\btwine\s+upload\b|\b(?:npx|pnpx|bunx|dlx|exec)\s+(?:-\S+\s+){0,5}(?:semantic-release|release-it|gh-pages|np)\b/,
@@ -30,16 +30,16 @@ const RISKY = [
   /\bkubectl(?:\s+-\S+(?:\s+(?!-)\S+)?){0,20}\s+(?:apply|delete|replace|patch|scale|drain|rollout\s+(?:restart|undo))\b|\bhelm\s(?:[^|;&\n]{0,300}\s)?(?:install|upgrade|uninstall|rollback)\b|\bterraform(?:\s+-\S+(?:\s+(?!-)\S+)?){0,20}\s+(?:apply|destroy)\b/,
   /\bdocker(?:\s+-\S+(?:\s+(?!-)\S+)?){0,20}\s+(?:(?:compose|image)(?:\s+-\S+(?:\s+(?!-)\S+)?){0,20}\s+)?push\b|\bdocker\s(?:[^|;&\n]{0,300}\s)?(?:--push|prune|volume\s+rm|down\s(?:[^|;&\n]{0,300}\s)?(?:-v|--volumes))\b/,
   /\bcurl\b(?:"[^"]*"|'[^']*'|[^|;&"']){0,300}?\s(?:-X\s*|--request[\s=])DELETE\b/i,
-  /(?<!--)\brm\s+(?:[^|;&\n]{0,300}\s)?-(?:\w{0,20}[rR]|-recursive)|\bfind\s[^|;&\n]{0,300}\s-(?:delete|exec(?:dir)?\s+(?:\S*\/)?(?:rm|unlink|shred))\b|\bxargs\s(?:[^|;&\n]{0,300}\s)?rm\b|\brsync\s[^|;&\n]{0,300}\s--delete/,
+  /(?<!--)\brm\s+(?:[^|;&\n]{0,300}\s)?-(?:\w{0,20}[rR]|-recursive)|\bfind\s(?:[^|;&\n]{0,300}\s)?-(?:delete|exec(?:dir)?\s+(?:\S*\/)?(?:rm|unlink|shred))\b|\bxargs\s(?:[^|;&\n]{0,300}\s)?rm\b|\brsync\s(?:[^|;&\n]{0,300}\s)?--delete/,
   /\bgit\b[^|;&]{0,300}\s(?:reset\s[^|;&]{0,300}--hard|clean\s[^|;&]{0,300}-\w{0,20}f|branch\s[^|;&]{0,300}(?:-D\b|--delete\s+--force|--force\s+--delete)|tag\s+(?:-d|--delete)\b|stash\s+(?:drop|clear)|worktree\s+remove\s[^|;&]{0,300}(?:-f|--force))/,
-  /\bgit\b[^|;&]{0,300}\s(?:checkout|restore(?![^|;&\n]{0,300}--staged))\s+(?:[^|;&\n]{0,300}\s)?\.(?:\s|$)/,
+  /\bgit\b[^|;&]{0,300}\s(?:checkout|restore(?!\s+--staged\s+(?:--\s+)?\.(?:\s|$)))\s+(?:[^|;&\n]{0,300}\s)?\.(?:\s|$)/,
   /\b(?:drop|truncate)\s+(?:table|database|schema)\b|\bdelete\s+from\b|\b(?:dropdb|flushall|flushdb)\b|\bdb:(?:drop|reset)\b/i,
   /\bprisma\s+(?:migrate\s+(?:reset|deploy)|db\s+push)\b|\bdrizzle-kit\s+push\b|\bsupabase\s+db\s+(?:push|reset)\b/,
   // This can also answer what OpenCode asks the user.
   /\bopencode["']?(?:\s+-\S+(?:\s+(?!-)\S+)?){0,20}\s+api\s+(?!\s|(?:get|head|options)\s)/i,
 ]
-// A "\" at the end of a line joins it with the next one, and agents write long commands like that.
-export const isRisky = (command: string) => RISKY.some(pattern => pattern.test(command.replace(/ ?\\\n[ \t]*/g, ' ')))
+// A "\" at the end of a line, in PowerShell a " `", joins it with the next one, and agents write long commands like that.
+export const isRisky = (command: string) => RISKY.some(pattern => pattern.test(command.replace(/(?: ?\\|(?<= )`)\n[ \t]*/g, ' ')))
 
 // Copies too, from lib/gate.mjs.
 const TELL = /\bhwyl\b(?!\s+reply\b)(?:\\\n|[^|;&\n]){0,300}?\btell\b/i
