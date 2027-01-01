@@ -23,25 +23,30 @@ const RISKY = [
   // Data.
   ...each('reset deploy', 'npx prisma migrate _'), 'npx prisma db push', 'npx drizzle-kit push', ...each('push reset', 'supabase db _'), ...each('drop reset', 'rails db:_'), 'dropdb a', 'redis-cli FLUSHALL', 'redis-cli -h a flushdb', 'psql -c "DELETE FROM users"', 'psql -c "drop table a"', 'TRUNCATE TABLE a', 'drop database a', 'drop schema a', "curl 'https://a.invalid/b?x=1&y=2' -XDELETE", 'curl "https://a.invalid/b?x=1&y=2" --request delete',
   // Files, and work that is in no commit.
-  'rm build -rf', 'sudo rm -fR /x', 'rm --recursive a', 'find . -name "*.log" -delete', ...each('rm /bin/rm unlink shred', 'find . -name a -exec _ {} +'), 'find . -execdir rm {} +', 'ls | xargs -0 rm', 'rsync -a --delete a/ b/',
+  'rm build -rf', 'sudo rm -fR /x', 'rm --recursive a', 'hdfs dfs -rm -r /x', 'find . -name "*.log" -delete', ...each('rm /bin/rm unlink shred', 'find . -name a -exec _ {} +'), 'find . -execdir rm {} +', 'ls | xargs -0 rm', 'rsync -a --delete a/ b/',
   'git reset --hard', 'git -C a clean -xdf', 'git branch -D a', 'git branch --delete --force a', 'git branch --force --delete a', ...each('-d --delete', 'git tag _ a'), ...each('drop clear', 'git stash _'), ...each('-f --force', 'git worktree remove a _'), 'git checkout .', 'git checkout HEAD -- .\nls', 'git restore --source=HEAD~1 .',
+  // What answers for the user in OpenCode, also by the name of an operation.
+  'opencode api POST /api/x', '/x/opencode  api post /api/x', '"$HOME/x/opencode" api PUT /api/x', 'A=1 opencode --server http://a.invalid api -d {} DELETE /api/x', 'opencode api session.permission.reply',
 ]
 // They have a word of the others in them, or do with the same tool what harms nobody.
 const PLAIN = [
   'git stash push', 'git log --grep push', 'git commit -m "push the button"', 'git reset --soft HEAD~1', 'git clean -n', 'git branch -d a', 'git tag v1', 'git stash list', 'git worktree remove a', 'git checkout main', 'git restore --staged .', 'git restore a.txt', 'git checkout ./a.txt',
   'gh pr create --fill', 'gh repo view', 'gh release view v1', 'gh workflow list', 'gh gist list', 'gh api repos/o/r/pulls --jq .[].title', 'gh api -X GET search/issues -f q=x', 'gh api --method GET repos/o/r/issues -f state=open', "gh api graphql -f query='query { viewer { login } }'",
   'npm install', 'npm run build', 'npm pack --dry-run', 'npm test -- --grep deploy', 'pnpm run build:release-notes', 'npx eslint .', 'dotnet publish -c Release', './gradlew build', 'twine check dist/*', 'make build', 'cat scripts/deploy.sh', 'grep -rn publish src', 'cat docs/release.md', 'mkdir deploy',
-  'vercel env ls', 'wrangler deployments list', 'gcloud run services list', 'supabase db diff', 'pulumi preview', 'heroku logs --tail', 'aws s3 ls', 'aws ec2 describe-instances', 'kubectl get pods', 'kubectl rollout status deploy/x', 'helm list', 'terraform plan', 'docker build .', 'docker compose up -d', 'docker compose down', 'docker volume ls',
+  'vercel env ls', 'wrangler deployments list', 'gcloud run services list', 'supabase db diff', 'pulumi preview', 'heroku logs --tail', 'aws s3 ls', 'aws ec2 describe-instances', 'kubectl get pods', 'kubectl rollout status deploy/x', 'helm list', 'terraform plan', 'docker build .', 'docker compose up -d', 'docker compose down', 'docker volume ls', 'docker run --rm python pip install -r a.txt',
   'npx prisma migrate dev', 'npx prisma db pull', 'npx drizzle-kit generate', 'redis-cli get a', 'rails db:migrate', 'echo "select * from deleted"', 'curl https://a.invalid/b', 'rm -f a.log', 'find . -type f -exec grep a {} +', 'ls | xargs wc -l', 'rsync -a a/ b/',
+  'opencode --print-logs  api  GET /api/x', 'opencode api get /api/x', 'opencode run "explain the api"',
 ]
 
 test('the user is asked before what agents write to publish, deploy or delete, and not before everyday commands', () => {
-  assert.deepEqual(RISKY.filter(command => !isRisky(command)), [])
-  assert.deepEqual(PLAIN.filter(isRisky), [])
+  // Agents write long commands over more than one line, so each of these is tried with a new line at each of its spaces too.
+  const forms = command => [command, ...Array.from(command.matchAll(/ /g), ({ index }) => command.slice(0, index) + ' \\\n ' + command.slice(index))]
+  assert.deepEqual(RISKY.flatMap(forms).filter(command => !isRisky(command)), [])
+  assert.deepEqual(PLAIN.flatMap(forms).filter(isRisky), [])
 })
 
 test('a very long command does not make Hwyl hang', () => {
-  const LONG = ['git ', 'git checkout ', 'gh api ', 'gh api "', 'rm -a ', 'docker -a ', 'find '].map(part => part.repeat(20_000 / part.length))
+  const LONG = ['git ', 'git checkout ', 'gh api ', 'gh api "', 'rm -a ', 'docker -a ', 'find ', 'opencode -a '].map(part => part.repeat(20_000 / part.length))
   for (const command of [...LONG, 'git' + ' --work-tree'.repeat(22)]) {
     const start = performance.now()
     isRisky(command)

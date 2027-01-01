@@ -17,8 +17,6 @@ const OWN = new Set([...SAFE, ...EDITS, 'shell', 'question', 'cd'])
 // What is written here can make git or OpenCode run a program, or change what OpenCode asks about.
 const GUARDED = /^(\.git|\.opencode|opencode\.jsonc?)$/i
 const LOOKS = /^(GET|HEAD|OPTIONS)$/i
-// Code Mode and the shell can drive OpenCode itself through this, also to answer its permission requests.
-const DRIVES = /^opencode api (?!(GET|HEAD|OPTIONS)\b)/i
 
 // What isInside() would look for in the wrong place: OpenCode takes a URL for the name of a folder, and with its setting for
 // machines "gpu:~/x" is on another computer.
@@ -43,6 +41,10 @@ function placeOf({ machine, workdir }, project, cwd) {
 }
 const riskyCommand = (input, ...folders) => (isRisky(input.command) && !isHwylMessage(input.command) ? { command: input.command, title: 'OpenCode wants to run a command' + placeOf(input, ...folders), detail: input.command } : undefined)
 
+// With fetch() a script can use the API of OpenCode, and no call of a tool shows that. OpenCode checks it as the command that does
+// the same, "opencode api". Of all checks for a command only this one has a method.
+export const scriptedQuestion = ({ action, resources, metadata }) => (action === 'shell' && metadata?.method ? riskyCommand({ command: resources.join('\n') }) : undefined)
+
 // A session that Hwyl keeps. `project` is its folder, `cwd` the one of the session that calls, which can be another one.
 export function questionOf(tool, input, { project, cwd = project }) {
   if (tool === 'shell') {
@@ -63,7 +65,7 @@ export function questionOf(tool, input, { project, cwd = project }) {
 // What OpenCode checks while a tool runs, for what the call of the tool does not show. "calls" has the call that OpenCode names
 // and, when that is a script, all that the script can have called.
 export function permissionQuestion({ action, resources, metadata, effect }, { project, cwd = project, calls = [] }) {
-  if (action === 'shell' && resources.some(resource => DRIVES.test(resource))) return toolQuestion('opencode api', { resources })
+  if (action === 'shell') return scriptedQuestion({ action, resources, metadata })
   if (action === 'webfetch' && metadata?.method && !LOOKS.test(metadata.method)) return toolQuestion(`fetch ${metadata.method}`, metadata)
   // An edit was judged by its call. A script can also write by itself, so there only the files of the edits that it called were.
   const isJudged = file => EDITS.has(calls[0]?.tool) || calls.some(call => EDITS.has(call?.tool) && filesOf(call.tool, call.input).some(path => resolve(cwd, String(path)) === resolve(cwd, file)))

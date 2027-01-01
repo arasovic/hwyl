@@ -95,9 +95,10 @@ For OpenCode, its background service must run. `opencode` starts it, so keep it 
 Agents that Hwyl starts read, edit and run commands in the project without asking, with your user's rights. They ask you before:
 
 - commands that push, merge, publish, deploy or delete, such as `git push`, `npm publish`, `terraform apply` or `rm -r`
+- `opencode api`, except with `GET`, because it can also answer what OpenCode asks you
 - tools with unknown effects, such as those of an MCP server, and tools that publish, such as `PublishPlugin` of Claude Code
 
-The first rule knows the common commands. It is a seatbelt, and a script gets past it. For a branch that matters, set up a rule on GitHub, or wherever your project is, that makes no exception for you. Agents push with your account.
+The first two rules know the common commands. They are a seatbelt, and a script gets past them. For a branch that matters, set up a rule on GitHub, or wherever your project is, that makes no exception for you. Agents push with your account.
 
 Codex agents also ask before a command that only opens a shell, such as `bash`, because Hwyl does not see what they type into it.
 

@@ -57,7 +57,7 @@ async function use(sessionID, tool, input, { folder = load(sessionID).location.d
     write: ({ path }) => edit(path),
     // The server of this tool wants a form filled in.
     notes_write: () => new Promise(resolve => (form = resolve)),
-    execute: ({ code = '' }) => new (async () => {}).constructor('tools', 'Bun', 'fetch', 'check', code)(tools, { write: edit }, (url, { method }) => check('webfetch', [url], { method }), check),
+    execute: ({ code = '' }) => new (async () => {}).constructor('tools', 'Bun', 'fetch', 'check', code)(tools, { write: edit }, (url, { method }) => (url.startsWith('opencode:') ? check('shell', ['opencode api post ' + url.slice(11)], { method }) : check('webfetch', [url], { method })), check),
   }
   const tools = Object.fromEntries(Object.keys(work).map(name => [name, async input => (await before(name, input), work[name](input))]))
   try {
@@ -186,8 +186,9 @@ const ASKED = [
   [['external_directory: cd .. && touch x'], 'shell', { command: 'cd .. && touch x' }],
   [['cd .. && git push'], 'shell', { command: 'cd .. && git push' }],
   [['external_directory: cd .. && touch x'], ...script('await tools.shell({ command: "cd .. && touch x" })')],
-  // These also need the user when the settings allow everything. The first one drives OpenCode itself, also its answers.
-  [['opencode api: {"resources":["opencode api POST /api/x"]}'], 'shell', { command: 'opencode api POST /api/x' }, { effect: 'allow' }],
+  // These also need the user when the settings allow everything. The first two can also answer what OpenCode asks.
+  [['opencode api POST /api/x'], 'shell', { command: 'opencode api POST /api/x' }, { effect: 'allow' }],
+  [['opencode api post /api/x'], ...script('await fetch("opencode:///api/x", { method: "POST" })'), { effect: 'allow' }],
   [['write: ../x', `edit: ${root}/y`], ...script('await tools.write({ path: "../x" }); await Bun.write("../y")'), { effect: 'allow' }],
   [['fetch POST: {"method":"POST"}'], ...script('await fetch("https://x.invalid", { method: "POST" })'), { effect: 'allow' }],
   // OpenCode names only a part of the command here.

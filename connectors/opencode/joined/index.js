@@ -11,7 +11,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { isAnswering, isHwylMessage, isUnseen, UNSEEN, verdictOn, WAIT_SECONDS } from '../../../lib/gate.mjs'
-import { askedQuestion, joinedQuestion } from '../calls.mjs'
+import { askedQuestion, joinedQuestion, scriptedQuestion } from '../calls.mjs'
 
 // A helper of a helper of a helper.
 const DEPTH = 10
@@ -88,10 +88,12 @@ export default {
       // The user said yes on the page, so OpenCode does not ask the same again, except about what a script calls: that is checked
       // under the id of the script. What their settings deny stays denied.
       if (allowed.has(call) && event.effect === 'ask') event.effect = 'allow'
+      // Through the API of OpenCode a script can also answer its questions, so that needs the user whatever the settings say.
+      if (event.effect === 'allow' && scriptedQuestion(event) && (await memberOf(sessionID))) event.effect = 'ask'
       // While it answers Hwyl, the user may not be looking at OpenCode, and "opencode --auto" says yes there. So this comes first.
       const member = event.effect === 'ask' && (await memberOf(sessionID))
       if (member && isAnswering(home, member)) {
-        const verdict = await onPage(source?.messageID, member, askedQuestion(event, inputs.get(source?.messageID)?.[source.id]))
+        const verdict = await onPage(source?.messageID, member, scriptedQuestion(event) ?? askedQuestion(event, inputs.get(source?.messageID)?.[source.id]))
         if (verdict === 'yes') event.effect = 'allow'
         if (verdict === 'no') Object.assign(event, { effect: 'deny', message: DENIED })
       }

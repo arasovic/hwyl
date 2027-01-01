@@ -57,7 +57,7 @@ async function load(plugin) {
   const get = async ({ sessionID }) => ({ parentID: sessionID === 'ses_helper' ? 'ses_j' : undefined })
   await plugin.setup({ tool: { hook }, permission: { hook }, session: { get }, event: { subscribe: () => events } })
   let count = 0
-  async function use(tool, input, { effect = 'allow', session = 'ses_j', message = 'msg_' + ++count, resources = [input.command ?? '*'] } = {}) {
+  async function use(tool, input, { effect = 'allow', session = 'ses_j', message = 'msg_' + ++count, resources = [input.command ?? '*'], ...more } = {}) {
     // Some models count their calls anew in each message.
     const call = { sessionID: session, messageID: message, id: 'call_1' }
     try {
@@ -66,7 +66,7 @@ async function load(plugin) {
       if (error.name === 'Error') return 'refused'
       throw error
     }
-    const event = { action: tool, resources, effect, sessionID: session, source: call }
+    const event = { action: tool, resources, effect, sessionID: session, source: call, ...more }
     await hooks.evaluate(event)
     return { allow: 'runs', ask: 'asks', deny: 'refused' }[event.effect]
   }
@@ -105,6 +105,8 @@ test('OpenCode: in a session that the user opened, a risky call runs only after 
     ['notes_write', '', '{"text":"hi"}', 'notes_write', { text: 'hi' }],
     // OpenCode names only a part of a command.
     ['shell', ' in src', 'cd sub && ls', 'shell', { command: 'cd sub && ls', workdir: 'src' }, { effect: 'ask', resources: ['ls'] }],
+    // A script at the API of OpenCode. The settings allow it.
+    ['opencode api post /api/x', '', 'opencode api post /api/x', 'execute', {}, { action: 'shell', resources: ['opencode api post /api/x'], metadata: { method: 'POST' } }],
   ]) {
     asked.length = 0
     await use(...call)

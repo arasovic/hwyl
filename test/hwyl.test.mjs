@@ -690,7 +690,7 @@ describe('Hwyl', { concurrency: 4 }, () => {
   })
 
   test('the Claude Code plugin has the same rules as Hwyl', () => {
-    const [plugin, risky, gate] = ['../connectors/claude/hooks/register.tsx', '../lib/risky.mjs', '../lib/gate.mjs'].map(name => readFileSync(new URL(name, import.meta.url), 'utf8'))
-    for (const [rule, own] of [[/const RISKY = \[\n[^]*?\n\]/, risky], [/const TELL = .+/, gate], [/const UNSEEN = .+/, gate]]) assert.equal(rule.exec(plugin)[0], rule.exec(own)[0])
+    const [plugin, risky, gate] = ['../connectors/claude/hooks/register.tsx', '../lib/risky.mjs', '../lib/gate.mjs'].map(name => readFileSync(new URL(name, import.meta.url), 'utf8').replace('(command: string)', 'command'))
+    for (const [rule, own] of [[/const RISKY = \[\n[^]*?\n\]\n.+\n.+/, risky], [/const TELL = .+/, gate], [/const UNSEEN = .+/, gate]]) assert.equal(rule.exec(plugin)[0], rule.exec(own)[0])
   })
 })
