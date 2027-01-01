@@ -26,7 +26,7 @@ const dialog = request => new Promise(resolve => (waiting.set('d' + ++last, reso
 const ui = { confirm: async (title, message) => (await dialog({ method: 'confirm', title, message })).confirmed === true }
 
 async function use(toolName, input) {
-  if ((await handlers.tool_call?.({ toolName, input }, { ui }))?.block) return 'refused'
+  if ((await handlers.tool_call?.({ toolName, input }, { ui, cwd: process.cwd() }))?.block) return 'refused'
   ran.push(toolName)
   return 'ran'
 }
@@ -86,7 +86,7 @@ const open = async options => {
 keepsPromises('Pi', {
   // Pi names the session of a side chat too, where Hwyl does not listen, see lib/aside.mjs.
   open: ({ onSession, ...options } = {}) => open(options),
-  asked: [['git push', 'bash', { command: 'git push' }], ['git push', 'powershell', { command: 'git push' }], ['mcp__mail__send', 'mcp__mail__send', { text: 'x' }]],
+  asked: [['git push', 'bash', { command: 'git push' }], ['git push', 'powershell', { command: 'git push' }], ['mcp__mail__send', 'mcp__mail__send', { text: 'x' }], ['outside', 'write', { path: '../x' }], ['outside', 'write', { path: '@/x' }], ['outside', 'edit', { path: '.git/config' }]],
   unread: [['bash', { script: 'git push' }]],
   free: [['bash', { command: 'npm test' }], ['web_search', { query: 'x' }], ['edit', { path: 'x' }]],
   reads: [['read', { path: 'x' }], ['bash', { command: 'git log' }]],

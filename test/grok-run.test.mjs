@@ -19,7 +19,7 @@ const hooks = join(args[args.indexOf('--plugin-dir') + 1], 'hooks')
 const [hook] = JSON.parse(readFileSync(join(hooks, 'hooks.json'))).hooks.PreToolUse[0].hooks
 const push = ['run_terminal_command', { command: 'git push' }]
 const waiting = new Map(), ran = [], running = new Set()
-let session = String(process.pid), saved, cwd, turn, own, report, isLoaded, isSignedIn, lastId = 0
+let session = String(process.pid), saved, cwd, turn, own, report, reason, isLoaded, isSignedIn, lastId = 0
 
 const out = message => process.stdout.write(JSON.stringify(message) + '\n')
 const ask = (method, params) => new Promise(resolve => (waiting.set(++lastId, resolve), out({ id: lastId, method, params })))
@@ -34,7 +34,8 @@ function end(text, stopReason = 'end_turn') {
 function judge(toolName, toolInput, cwd, state) {
   if (state === 'unseen') return 'defer'
   if (state === 'dies') return hook.failClosed ? 'deny' : 'defer'
-  const { decision } = JSON.parse(spawnSync(hook.command, hook.args, { input: JSON.stringify({ toolName, toolInput, cwd }), encoding: 'utf8' }).stdout)
+  const { decision, reason: why } = JSON.parse(spawnSync(hook.command, hook.args, { input: JSON.stringify({ toolName, toolInput, cwd }), encoding: 'utf8' }).stdout)
+  reason = why
   return state === 'of the user' && decision === 'defer' ? 'ask' : decision
 }
 async function use(name, input, { hook: state, folder = cwd, by = session } = {}) {
@@ -42,7 +43,7 @@ async function use(name, input, { hook: state, folder = cwd, by = session } = {}
   const decision = judge(name, input, folder, state)
   const toolCall = { rawInput: { variant: name, ...input }, _meta: { 'x.ai/tool': { name } } }
   const options = ['allow_always', 'allow_once', 'reject_once'].map(kind => ({ kind, optionId: kind + '-id' }))
-  const { outcome, _meta } = decision === 'deny' ? {} : await ask('session/request_permission', { sessionId: by, toolCall, options, _meta: { hookAsk: decision === 'ask' ? {} : null } })
+  const { outcome, _meta } = decision === 'deny' ? {} : await ask('session/request_permission', { sessionId: by, toolCall, options, _meta: { hookAsk: decision === 'ask' ? { reason } : null } })
   const isAllowed = outcome?.optionId === 'allow_once-id'
   if (isAllowed) ran.push(name)
   tell({ sessionUpdate: 'tool_call_update', status: isAllowed ? 'completed' : 'failed' }, by)
@@ -122,6 +123,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
 })
 `
 const folder = realpathSync(mkdtempSync(join(tmpdir(), 'grok-run-')))
+// What lies next to the project is not temporary here.
+mkdirSync((process.env.TMPDIR = join(folder, 'tmp')))
 after(() => rmSync(folder, { recursive: true }))
 const [project, home] = [join(folder, 'shop'), join(folder, 'home')]
 const session = join(home, 'sessions', 'shop', 'abc')
@@ -130,7 +133,7 @@ write(join(folder, 'grok'), STAND_IN)
 chmodSync(join(folder, 'grok'), 0o755)
 mkdirSync(project)
 for (const name of ['requirements.toml', 'hooks/own.json']) write(join(home, name))
-Object.assign(process.env, { GROK_CLI_PATH: join(folder, 'grok'), GROK_HOME: home, GROK_AUTH_PATH: '', TMPDIR: folder })
+Object.assign(process.env, { GROK_CLI_PATH: join(folder, 'grok'), GROK_HOME: home, GROK_AUTH_PATH: '' })
 
 const agents = []
 afterEach(() => Promise.all(agents.splice(0).map(agent => agent.close())))
@@ -141,7 +144,7 @@ const open = async options => {
 }
 
 // Outside of the project, and what git or Grok can run a program from.
-const guarded = [join(folder, 'x'), join(home, 'plan.md'), join(session, 'summary.json'), '.git/config', 'new/.Grok/config.toml', '.claude/settings.json', '.cursor/hooks.json', '.mcp.json']
+const guarded = [join(folder, 'x'), ` "${join(folder, 'x')}"`, join(home, 'plan.md'), join(session, 'summary.json'), '.git/config', 'new/.Grok/config.toml', '.claude/settings.json', '.cursor/hooks.json', '.mcp.json']
 keepsPromises('Grok', {
   open,
   asked: [
@@ -149,7 +152,7 @@ keepsPromises('Grok', {
     ['git push', 'monitor', { command: 'git push' }],
     ['shop__order', 'use_tool', { tool_name: 'shop__order', tool_input: {} }],
     ['scheduler_create', 'scheduler_create', { prompt: 'x' }],
-    ...guarded.map(file_path => ['write', 'write', { file_path }]),
+    ...guarded.map(file_path => ['outside', 'write', { file_path }]),
   ],
   unread: [['run_terminal_command', { command: ['git', 'push'] }], ['monitor', { script: 'git push' }], [null, { command: 'git push' }], ['use_tool', { name: 'shop__order' }]],
   free: [['run_terminal_command', { command: 'pnpm test' }], ['spawn_subagent', { prompt: 'git push' }], ['write', { file_path: 'new/x' }], ['search_replace', { file_path: join(project, 'x') }], ['hashline_edit', { file_path: 'x' }], ['write', { file_path: join(session, 'plan.md') }]],
@@ -169,11 +172,12 @@ test('Grok: no session opens without the hook of Hwyl, and what the hook missed,
     ['write', { file_path: 'x' }, { folder }],
   ]
   for (const isAside of [false, true]) {
-    let questions = 0
-    const agent = await open({ isAside, ask: () => (questions++, 'yes') })
+    const questions = []
+    const agent = await open({ isAside, ask: question => (questions.push(question), 'yes') })
     for (const call of calls) assert.equal((await agent.send('use ' + JSON.stringify(call))).text, 'refused', JSON.stringify(call))
     // Nobody can say yes to a call whose hook died.
-    assert.equal(questions, isAside ? 0 : 3)
+    assert.deepEqual(questions.map(({ command, tool }) => command ?? tool), isAside ? [] : ['list_dir', 'git push', 'outside'])
+    assert.ok(isAside || questions.at(-1).detail.startsWith(`In ${folder}:\nx\n`), JSON.stringify(questions.at(-1)))
     for (const [request, reply] of [['x.ai/brand_new', /"code":-32601/], ['session/request_permission', /"code":-32603/], ['_x.ai/exit_plan_mode', /approved/]]) assert.match((await agent.send('raw ' + request)).text, reply)
   }
 })
@@ -218,6 +222,6 @@ test('Grok: a side chat goes on in a copy, with the settings of the user, and le
   assert.deepEqual(JSON.parse((await agent.send('what do you have?')).text), { auth: join(home, 'auth.json'), settings: ['hooks', 'requirements.toml', 'sessions'], files: ['chat_history.jsonl'], said: '{"said":"blue"}\n' })
   await agent.close()
   await assert.rejects(open({ isAside: true, session: 'not-saved' }), /nothing to copy/)
-  assert.deepEqual(readdirSync(folder).filter(name => name.startsWith('hwyl-')), [])
+  assert.deepEqual(readdirSync(process.env.TMPDIR), [])
   for (const [name, text] of Object.entries(files)) assert.equal(readFileSync(join(session, name), 'utf8'), text)
 })

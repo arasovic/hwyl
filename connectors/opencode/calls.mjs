@@ -2,9 +2,9 @@
 import { resolve } from 'node:path'
 
 import { isHwylMessage } from '../../lib/gate.mjs'
-import { isInside } from '../../lib/inside.mjs'
+import { isFree, patched } from '../../lib/inside.mjs'
 import { isReading } from '../../lib/reading.mjs'
-import { detailOf, isRisky, whereOf } from '../../lib/risky.mjs'
+import { detailOf, isRisky, outsideQuestion, whereOf } from '../../lib/risky.mjs'
 
 const EDITS = new Set(['write', 'edit', 'patch'])
 // "execute" runs JavaScript that can only call other tools, the web and, with a setting of OpenCode, files. Each of those is
@@ -18,20 +18,17 @@ const OWN = new Set([...SAFE, ...EDITS, 'shell', 'question', 'cd'])
 const GUARDED = /^(\.git|\.opencode|opencode\.jsonc?)$/i
 const LOOKS = /^(GET|HEAD|OPTIONS)$/i
 
-// What isInside() would look for in the wrong place: OpenCode takes a URL for the name of a folder, and with its setting for
+// What isFree() would look for in the wrong place: OpenCode takes a URL for the name of a folder, and with its setting for
 // machines "gpu:~/x" is on another computer.
 const ELSEWHERE = /^(file:|[^/:]{2,}:([/~\\]|[a-z]:[/\\]))/i
-const isOutside = (file, project, cwd) => ELSEWHERE.test(file) || !isInside(file, project, cwd, GUARDED)
+const isOutside = (file, project, cwd) => ELSEWHERE.test(file) || !isFree(file, project, cwd, GUARDED)
 const isAway = input => !!input?.machine || ELSEWHERE.test(input?.workdir)
 
-// The files of a patch. More lines than OpenCode takes as headers may count, never fewer. A name ends at the line feed only.
-const patched = text => [...String(text ?? '').matchAll(/^\s*\*\*\* (?:(?:Add|Update|Delete) File|Move to):([^\n]*)/gm)].map(([, path]) => path.trim())
 const filesOf = (tool, input) => (tool === 'patch' ? patched(input?.patchText) : [input?.path])
 
 const toolQuestion = (tool, input) => ({ tool, title: 'OpenCode wants to use ' + tool, detail: detailOf(JSON.stringify(input ?? {})) })
 // The files or commands by name, and what OpenCode says of them, such as the change to a file.
 const namedDetail = (names, more) => detailOf([...names, JSON.stringify(more)].filter(Boolean).join('\n'))
-const editQuestion = (tool, files, change) => ({ tool, title: 'OpenCode wants to change a file outside the project, or one that can run programs', detail: namedDetail(files, change) })
 
 // A folder with a whole path counts alone, any other one from the folder of the session that calls.
 const isWhole = folder => /^[/~]/.test(folder) || ELSEWHERE.test(folder)
@@ -57,7 +54,7 @@ export function questionOf(tool, input, { project, cwd = project }) {
   if (EDITS.has(tool)) {
     const files = filesOf(tool, input)
     const isOwn = !input?.machine && files.length > 0 && files.every(file => !isOutside(file, project, cwd))
-    return isOwn ? undefined : editQuestion(tool, files, input)
+    return isOwn ? undefined : outsideQuestion('OpenCode', files, input)
   }
   if (!SAFE.has(tool)) return toolQuestion(tool, input)
 }
@@ -69,7 +66,7 @@ export function permissionQuestion({ action, resources, metadata, effect }, { pr
   if (action === 'webfetch' && metadata?.method && !LOOKS.test(metadata.method)) return toolQuestion(`fetch ${metadata.method}`, metadata)
   // An edit was judged by its call. A script can also write by itself, so there only the files of the edits that it called were.
   const isJudged = file => EDITS.has(calls[0]?.tool) || calls.some(call => EDITS.has(call?.tool) && filesOf(call.tool, call.input).some(path => resolve(cwd, String(path)) === resolve(cwd, file)))
-  if (action === 'edit' && resources.some(file => isOutside(file, project, cwd) && !isJudged(file))) return editQuestion('edit', resources, metadata)
+  if (action === 'edit' && resources.some(file => isOutside(file, project, cwd) && !isJudged(file))) return outsideQuestion('OpenCode', resources, metadata)
   // A tool, so that "Always" on the page holds for all of these. A command that was asked about got its yes as a whole.
   const commands = calls.filter(call => call?.tool === 'shell' && !call.isAsked && !isReadingCall('shell', call.input)).map(({ input }) => input.command)
   if (action === 'external_directory' && effect === 'ask' && commands.length) return { tool: action, title: 'OpenCode wants to run a command outside the project', detail: `${commands.join('\n')}\n\nin ${resources.join('\n')}` }

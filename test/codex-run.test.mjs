@@ -23,7 +23,12 @@ const note = (method, params) => notify(method, { threadId, ...params })
 const save = (name, text) => appendFileSync(process.env.CODEX_HOME + '/' + name, text + '\n')
 
 async function isAllowed(tool, input) {
-  if (tool === 'apply_patch') return (await request('item/fileChange/requestApproval', {})).decision === 'accept'
+  if (tool === 'apply_patch') {
+    // Also one of a helper, which has a thread of its own. What it changes is not in the request, and another helper can have a call
+    // with the same id.
+    for (const [threadId, changes] of [['helper', input], ['other', []]]) note('item/started', { threadId, item: { type: 'fileChange', id: 'e' + turn, changes } })
+    return (await request('item/fileChange/requestApproval', { threadId: 'helper', itemId: 'e' + turn })).decision === 'accept'
+  }
   if (tool === 'request_permissions') {
     const { permissions, scope } = await request('item/permissions/requestApproval', { permissions: input, reason: 'To install' })
     return !!permissions.network && scope === 'turn'
@@ -111,7 +116,7 @@ const home = join(root, 'home')
 mkdirSync(home)
 writeFileSync(join(root, 'codex'), STAND_IN, { mode: 0o755 })
 // The connector reads the place of Codex once.
-Object.assign(process.env, { CODEX_APP_RUNTIME_CLI_PATH: join(root, 'codex'), CODEX_HOME: home })
+Object.assign(process.env, { CODEX_APP_RUNTIME_CLI_PATH: join(root, 'codex'), CODEX_HOME: home, TMPDIR: join(root, 'tmp') })
 const { push } = await import('../connectors/codex/codex.mjs')
 const { run } = await import('../connectors/codex/run.mjs')
 
@@ -123,17 +128,22 @@ const open = async options => {
   return agent
 }
 const shell = (command, more) => ['exec_command', { command, ...more }]
+const edit = (...changes) => ['apply_patch', changes.map(([path, move_path]) => ({ path, kind: { type: 'update', move_path } }))]
 
 keepsPromises('Codex', {
   // Codex names the session of a side chat too, where Hwyl does not listen, see lib/aside.mjs.
   open: ({ onSession, ...options } = {}) => open(options),
-  // Nobody sees what it types into a shell.
-  asked: ['git push', 'git checkout .', 'zsh -l', 'env -i A=1 bash'].map(command => [command, ...shell(command)]),
+  asked: [
+    // Nobody sees what it types into a shell.
+    ...['git push', 'git checkout .', 'zsh -l', 'env -i A=1 bash'].map(command => [command, ...shell(command)]),
+    // The last one is as from a Codex that does not say what it changes.
+    ...[edit(['x'], ['../x']), edit(['x', '../x']), edit(['.git/hooks/x']), edit()].map(call => ['outside', ...call]),
+  ],
   // The hook refuses these without a question, see below.
   unread: [],
-  free: [shell('pnpm test'), ['apply_patch', { path: 'x' }]],
+  free: [shell('pnpm test'), edit(['x', 'y'])],
   reads: [shell('git log')],
-  writes: [shell('touch x'), shell('git log', { host: 'x.invalid' }), ['apply_patch', { path: 'x' }], ['exec_command', { script: 'ls' }]],
+  writes: [shell('touch x'), shell('git log', { host: 'x.invalid' }), edit(['x']), ['exec_command', { script: 'ls' }]],
 })
 
 test('Codex: the network, more permissions and the tools of servers and apps need a yes, also those that the user approved', async () => {

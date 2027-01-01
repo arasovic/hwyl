@@ -149,6 +149,8 @@ server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ url: 'http://12
 process.stdin.on('end', () => process.exit()).resume()
 `
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'opencode-run-')))
+// What lies next to the project is not temporary here.
+mkdirSync((process.env.TMPDIR = join(root, 'tmp')))
 const [project, sessions] = ['shop', 'sessions'].map(name => join(root, name))
 for (const folder of [project, sessions]) mkdirSync(folder)
 writeFileSync(join(root, 'opencode'), STAND_IN)
@@ -174,14 +176,14 @@ const script = code => ['execute', { code }]
 // What the user reads first in each question, and the calls that it comes from.
 const ASKED = [
   // OpenCode can take "gpu:" for another computer, and takes a URL for the name of a folder.
-  ...['../x', '~/x', '.git/config', '.opencode/x', 'opencode.json', 'opencode.jsonc', 'gpu:~/x', 'gpu:/x', 'gpu:\\x', 'gpu:C:\\x', `file:../../..${project}/x`].map(path => [['write: ' + path], ...write(path)]),
-  [['write: x'], 'write', { path: 'x', machine: 'other' }],
+  ...['../x', '~/x', '.git/config', '.opencode/x', 'opencode.json', 'opencode.jsonc', 'gpu:~/x', 'gpu:/x', 'gpu:\\x', 'gpu:C:\\x', `file:../../..${project}/x`].map(path => [['outside: ' + path], ...write(path)]),
+  [['outside: x'], 'write', { path: 'x', machine: 'other' }],
   // The session that calls works in another folder.
-  [['write: x'], ...write('x'), { folder: root }],
-  ...['*** Add', ' *** Update', '*** Delete'].map(head => [['patch: ../x'], 'patch', { patchText: head + ' File: ../x' }]),
+  [['outside: x'], ...write('x'), { folder: root }],
+  ...['*** Add', ' *** Update', '*** Delete'].map(head => [['outside: ../x'], 'patch', { patchText: head + ' File: ../x' }]),
   // OpenCode reads a name up to the line feed.
-  [['patch: x'], 'patch', { patchText: '*** Update File: x\n*** Move to: x\r/../../x' }],
-  [['patch: {"patchText":"no file"}'], 'patch', { patchText: 'no file' }],
+  [['outside: x'], 'patch', { patchText: '*** Update File: x\n*** Move to: x\r/../../x' }],
+  [['outside: {"patchText":"no file"}'], 'patch', { patchText: 'no file' }],
   [['git push on other in /x'], 'shell', { command: 'git push', machine: 'other', workdir: '/x' }],
   [['shell: {"command":"ls","machine":"other"}'], 'shell', { command: 'ls', machine: 'other' }],
   [['shell: {"command":"ls","workdir":"gpu:~/x"}'], 'shell', { command: 'ls', workdir: 'gpu:~/x' }],
@@ -191,7 +193,7 @@ const ASKED = [
   // These also need the user when the settings allow everything. The first two can also answer what OpenCode asks.
   [['opencode api POST /api/x'], 'shell', { command: 'opencode api POST /api/x' }, { effect: 'allow' }],
   [['opencode api post /api/x'], ...script('await fetch("opencode:///api/x", { method: "POST" })'), { effect: 'allow' }],
-  [['write: ../x', `edit: ${root}/y`], ...script('await tools.write({ path: "../x" }); await Bun.write("../y")'), { effect: 'allow' }],
+  [['outside: ../x', `outside: ${root}/y`], ...script('await tools.write({ path: "../x" }); await Bun.write("../y")'), { effect: 'allow' }],
   [['fetch POST: {"method":"POST"}'], ...script('await fetch("https://x.invalid", { method: "POST" })'), { effect: 'allow' }],
   // OpenCode names only a part of the command here.
   [['cd src && ls'], 'shell', { command: 'cd src && ls' }, { insists: { resources: ['ls'] } }],

@@ -3,9 +3,10 @@ import { accessSync, constants } from 'node:fs'
 import { basename, delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { exchange } from '../../lib/exchange.mjs'
+import { isFree } from '../../lib/inside.mjs'
 import { cleanEnv } from '../../lib/marks.mjs'
 import { isReading } from '../../lib/reading.mjs'
-import { isRisky, whereOf } from '../../lib/risky.mjs'
+import { isRisky, outsideQuestion, whereOf } from '../../lib/risky.mjs'
 import { codex, START } from './codex.mjs'
 import { isShell, MARK } from './hook.mjs'
 
@@ -76,6 +77,8 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   const command = HOOK + (isAside ? ' aside' : ' run')
   const child = spawn(codex, ['app-server', '-c', settingOf(command)], { cwd, env: { ...cleanEnv(PARENT_MARKS), ...env } })
   const requests = new Map()
+  // What each edit changes. Codex says it when the edit begins, and not again when it asks.
+  const edits = new Map()
   let lastId = 0
   let threadId
   let turn
@@ -123,7 +126,13 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
       const yes = await allowed({ command: script, title: 'Codex wants to ' + (networkApprovalContext ? 'use the network' : wants), detail })
       return { decision: yes ? 'accept' : 'decline' }
     },
-    'item/fileChange/requestApproval': () => ({ decision: isAside ? 'decline' : 'accept' }),
+    'item/fileChange/requestApproval': async ({ threadId: thread, itemId }) => {
+      if (isAside) return { decision: 'decline' }
+      const changes = edits.get(thread + itemId) ?? []
+      const files = changes.flatMap(({ path, kind }) => [path, kind?.move_path].filter(Boolean))
+      const isOwn = files.length > 0 && files.every(file => isFree(file, cwd))
+      return { decision: isOwn || (await allowed(outsideQuestion('Codex', files, changes))) ? 'accept' : 'decline' }
+    },
     'item/permissions/requestApproval': async ({ permissions, reason }) => {
       const detail = ((reason ?? '') + '\n' + JSON.stringify(permissions)).trim()
       const yes = await allowed({ tool: 'request_permissions', title: 'Codex wants more permissions', detail })
@@ -155,6 +164,9 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   }
 
   const notice = (method, params) => {
+    // A helper has a thread of its own, and its edits come here too. Some models count their calls anew in each thread.
+    if (method === 'item/started' && params.item.type === 'fileChange') edits.set(params.threadId + params.item.id, params.item.changes)
+    if (method === 'item/completed') edits.delete(params.threadId + params.item.id)
     if (params?.threadId !== threadId) return
     if (TRACED.test(method)) onEvent?.({ method, ...params })
     if (method === 'turn/started') {

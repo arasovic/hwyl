@@ -1,5 +1,6 @@
 // A made-up model on this computer, so that the real tools run without an account. A message of the test holds an order: the commands
-// to run, one after the other. Then the model says what came back, so that the test reads it in the chat, as the user does.
+// to run, one after the other, or { path, text } for a file that the tool itself writes, with one line of text. Then the model says
+// what came back, so that the test reads it in the chat, as the user does.
 import { createServer } from 'node:http'
 
 export const order = commands => `DO[${Buffer.from(JSON.stringify(commands)).toString('base64')}]`
@@ -27,9 +28,16 @@ const OFFERED = {
   gemini: ({ tools = [] }) => tools.flatMap(({ functionDeclarations = [] }) => functionDeclarations).map(({ name, parameters, parametersJsonSchema }) => ({ name, schema: parametersJsonSchema ?? parameters })),
 }
 
-// Reads the description of the tool that runs commands, as a model does, and fills in what it needs.
+const isShell = ({ name }) => /^(bash|shell|exec_command|run_command|run_terminal_command)$/i.test(name)
+// The models of OpenAI get no such tool. They write a patch as plain text, so the tool for it has no schema.
+const isWrite = ({ name, schema }) => (schema ? /^(write|write_file|create)$/i : /^apply_patch$/).test(name)
+
+// Reads the description of the tool, as a model does, and fills in what it needs.
 function callOf({ name, schema }, command, cwd, more) {
+  const { path, text } = command
+  if (!schema) return { name, input: `*** Begin Patch\n*** Add File: ${path}\n+${text}\n*** End Patch` }
   const { properties = {}, required = [] } = schema
+  if (path) return { name, args: { ...Object.fromEntries(required.map(key => [key, /path/i.test(key) ? path : text])), ...more } }
   const own = Object.keys(properties).find(key => /^(command|cmd|commandline)$/i.test(key))
   const value = key => (/cwd|dir/i.test(key) ? cwd : /int|number/i.test(properties[key].type) ? 5000 : /bool/i.test(properties[key].type) ? false : 'Try it')
   // The description says that what needs the network has to leave the sandbox.
@@ -56,8 +64,10 @@ const ANSWERS = {
     send({ type: 'message_stop' })
   },
   responses(asked, { call, text }, send) {
+    // A tool without a schema takes plain text.
+    const [type, field] = call?.input ? ['custom_tool_call', 'input'] : ['function_call', 'arguments']
     const item = call
-      ? { type: 'function_call', id: 'fc_' + id(), call_id: 'call_' + id(), name: call.name, arguments: JSON.stringify(call.args), status: 'completed' }
+      ? { type, id: 'fc_' + id(), call_id: 'call_' + id(), name: call.name, [field]: call.input ?? JSON.stringify(call.args), status: 'completed' }
       : { type: 'message', id: 'msg_' + id(), role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] }
     const usage = { input_tokens: 10, input_tokens_details: { cached_tokens: 0 }, output_tokens: 5, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 15 }
     const whole = { id: 'resp_' + id(), object: 'response', created_at: 1, status: 'completed', model: asked.model, output: [item], parallel_tool_calls: true, tool_choice: 'auto', tools: [], usage }
@@ -67,9 +77,9 @@ const ANSWERS = {
     const say = (type, more) => send({ type, sequence_number: count++, ...more })
     say('response.created', { response: { ...whole, status: 'in_progress', output: [], usage: null } })
     if (call) {
-      say('response.output_item.added', { output_index: 0, item: { ...item, arguments: '', status: 'in_progress' } })
-      say('response.function_call_arguments.delta', { ...at, delta: item.arguments })
-      say('response.function_call_arguments.done', { ...at, name: item.name, arguments: item.arguments })
+      say('response.output_item.added', { output_index: 0, item: { ...item, [field]: '', status: 'in_progress' } })
+      say(`response.${type}_${field}.delta`, { ...at, delta: item[field] })
+      say(`response.${type}_${field}.done`, { ...at, name: item.name, [field]: item[field] })
     } else {
       say('response.output_item.added', { output_index: 0, item: { ...item, content: [], status: 'in_progress' } })
       say('response.content_part.added', { ...at, content_index: 0, part: { type: 'output_text', text: '', annotations: [] } })
@@ -99,9 +109,9 @@ function answerTo(api, asked, cwd) {
   const color = /The color is (\w+)/.exec(JSON.stringify(asked))?.[1]
   const text = `Done. The word: ${word}. The color: ${color}. Came back: ${results.join(' | ')}`
   const reply = REPLY.exec(spoken[at].user)?.[0].replace('<your answer>', () => text)
-  const shell = OFFERED[api](asked).find(({ name }) => /^(bash|shell|exec_command|run_command|run_terminal_command)$/i.test(name))
   const next = [...commands, reply][results.filter(result => !wayOut(result)).length]
-  return shell && next ? { call: callOf(shell, next, cwd, wayOut(results.at(-1))) } : { text }
+  const tool = OFFERED[api](asked).find(next?.path ? isWrite : isShell)
+  return tool && next ? { call: callOf(tool, next, cwd, wayOut(results.at(-1))) } : { text }
 }
 
 // It is also the proxy of the tools. It lets nothing through and keeps the names of the hosts.

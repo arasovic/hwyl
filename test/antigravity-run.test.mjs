@@ -154,6 +154,8 @@ server.listen(0, '127.0.0.1', () => process.stderr.write('listening on random po
 `
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'antigravity-run-')))
+// What lies next to the project is not temporary here.
+mkdirSync((process.env.TMPDIR = join(root, 'tmp')))
 after(() => rmSync(root, { recursive: true }))
 const [home, hwylHome, work, temporary] = ['home', 'hwyl', 'work', 'tmp'].map(name => join(root, name))
 // Hwyl's own folder for the engine, and that of the app.
@@ -204,9 +206,9 @@ test('Antigravity: an edit outside the project, and what can run a program now o
   let session
   const agent = await open({ ask, onSession: id => (session = id) })
   await check(agent, [
-    ...['../work-2/x', 'out/x', notes('another'), '.git/config', '.agents/hooks.json', '.agent/hooks.json', '_agents/hooks.json', '.AGENTS/hooks.json'].map(Path => ['write_file', 'write_file', { Path }]),
+    ...['../work-2/x', 'out/x', notes('another'), '.git/config', '.agents/hooks.json', '.agent/hooks.json', '_agents/hooks.json', '.AGENTS/hooks.json'].map(Path => ['outside', 'write_file', { Path }]),
     ...['deep/x', '.github/x', notes(session)].map(Path => [undefined, 'write_file', { Path }]),
-    ['edit_file', 'edit_file', { Path: '.git/config' }],
+    ['outside', 'edit_file', { Path: '.git/config' }],
     // Asked as a command, so that "always" for the tool does not cover it.
     ['git push', 'run_workflow', { Script: 'git push' }],
     ['git push', 'manage_task', { Action: 'send_input', Input: 'git push' }],
@@ -246,7 +248,7 @@ test('Antigravity: what the engine asks past the hook needs a yes too, and in a 
     // In a side chat all of these get a no.
     [undefined, 'run_command', 'command', { CommandLine: 'touch x' }],
     ['read_file', 'read_file', 'write_file', {}],
-    ['write_file', 'write_file', 'read_file', {}],
+    ['outside', 'write_file', 'read_file', {}],
     ['unsandboxed', 'run_command', 'command', { CommandLine: 'cat x', BypassSandbox: 'true' }],
     ['unsandboxed', 'run_command', 'unsandboxed', { CommandLine: 'cat x' }],
     ['run_command', 'run_command', 'write_file', { CommandLine: 'hwyl who', BypassSandbox: true }],

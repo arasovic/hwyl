@@ -98,6 +98,7 @@ Agents that Hwyl starts read, edit and run commands in the project without askin
 
 - commands that push, merge, publish, deploy or delete, such as `git push`, `npm publish`, `terraform apply` or `rm -r`
 - `opencode api`, except with `GET`, because it can also answer what OpenCode asks you
+- an edit of a file outside the project, or of one in `.git`, which can make git run a program. Temporary files do not count. Neither do the plans that Claude Code, Copilot, Grok Build and Antigravity write for themselves, and the memory of Claude Code.
 - tools with unknown effects, such as those of an MCP server, and tools that publish, such as `PublishPlugin` of Claude Code
 
 The first two rules know the common commands. They are a seatbelt, and a script gets past them. For a branch that matters, set up a rule on GitHub, or wherever your project is, that makes no exception for you. Agents push with your account.
@@ -108,7 +109,7 @@ Before the first agent or side chat starts in a folder, Hwyl asks whether you tr
 
 Each folder counts for itself, also a worktree of a project that you trust. Your yes stays when the files in it change, for example when you check out a pull request, so read such a change first or open it in a folder of its own. Hwyl keeps the list in `~/.hwyl/trusted.json`. A folder with a chat from Hwyl 0.1.1 or older is in it from the start. When you take a folder out, its chats go on, and Hwyl asks before another agent starts there.
 
-Antigravity, Grok Build and OpenCode agents also ask before they change a file outside the project, or one in `.git`, which can make git run a program. For the same reason they ask about the settings in the project that they read: Antigravity about `.agents`, OpenCode about `.opencode` and `opencode.json`, and Grok Build about `.grok`, `.claude`, `.cursor` and `.mcp.json`. A file or folder that one of these only links to counts too.
+Antigravity, Grok Build and OpenCode agents also ask before they edit the settings in the project that they read, because those can name programs too: Antigravity about `.agents`, OpenCode about `.opencode` and `opencode.json`, and Grok Build about `.grok`, `.claude`, `.cursor` and `.mcp.json`. A file or folder that one of these only links to counts too.
 
 What your OpenCode settings deny stays denied, also after your yes. What they would only ask about runs without a question, unless it is named above. When they ask about folders outside the project (`external_directory`), a command that works in such a folder and does more than read waits for your OK too. Always allow here ends these questions for that agent. A command that only names a file outside, such as `cp a ../b`, is not asked about.
 
@@ -120,7 +121,7 @@ In a side chat an agent only reads. It cannot edit files, and of all commands it
 
 There the rules of that session count. Work that another agent asked for cannot push, merge, publish, deploy or delete. Claude Code and Pi stop such a command. Codex gets the written instruction only. Antigravity, the Grok Build app and OpenCode ask you on the page.
 
-A session can also give work to other agents. One that Hwyl started, such as Claude, edits files and runs commands with your user's rights, also outside the project, and asks you only [as above](#what-an-agent-may-do). While Hwyl's page is open in a browser, you see that there. While it is not, you are asked before a message to another agent goes:
+A session can also give work to other agents. One that Hwyl started, such as Claude, edits files and runs commands with your user's rights, and asks you only [as above](#what-an-agent-may-do). While Hwyl's page is open in a browser, you see that there. While it is not, you are asked before a message to another agent goes:
 
 - **Claude Code, OpenCode and Pi** ask you in every session, also in a mode that asks about nothing else. Only OpenCode's `--auto` says yes for you, and Claude Code's `dontAsk` mode says no. `claude -p`, `opencode run` and `pi -p` have nobody to ask, so from there no message goes. When Pi goes through a proxy, set `NO_PROXY=127.0.0.1`, or it asks you also while the page is open.
 - **Antigravity and the Grok Build app** ask you in a chat that is in Hwyl. From their other chats no message goes.
