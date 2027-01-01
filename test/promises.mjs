@@ -4,13 +4,16 @@
 // The agent of a stand-in does what the message says: "use" and a call lets it use a tool, and it answers "ran" or "refused" as
 // the tool would decide. "die" ends it with "boom" on stderr, "what ran?" gets every call that ran, and any other text an answer.
 //   open(options)   a runner of the connector, where the options go to its run()
-//   asked           calls that need the user: [what the question is about, tool, input]
+//   asked           calls that need the user: [what the question is about, tool, input], see aboutOf()
 //   unread          commands in a form that Hwyl does not know: [tool, input]
 //   free            calls that need nobody
 //   reads, writes   what a side chat may do, and what it may not, next to all of the above that need the user
 import assert from 'node:assert/strict'
+import { basename } from 'node:path'
 import { test } from 'node:test'
 
+// A command, or what "always" holds for: a tool, and with "outside other" that only in the folder "other". "once" has no "always".
+export const aboutOf = ({ command, tool = 'once', folders = [] }) => command ?? [tool, ...folders.map(folder => basename(folder))].join(' ')
 export const use = (tool, input) => 'use ' + JSON.stringify([tool, input])
 // How a stand-in dies. A command that it started goes on for a while and holds its pipes.
 export const DIES = "process.getBuiltinModule('node:child_process').spawn('sleep', ['10'], { stdio: 'inherit' }), new Promise(() => process.stderr.write('boom', () => process.exit(1)))"
@@ -22,13 +25,12 @@ export function keepsPromises(name, { open, asked, unread, free, reads, writes }
       const questions = []
       const agent = await open({ ask: question => (questions.push(question), ask()) })
       const result = { status: 'answer', text: answer === 'yes' ? 'ran' : 'refused' }
-      // Without a tool the page offers no "always".
-      for (const [about, ...call] of [...asked, ...unread.map(call => [undefined, ...call])]) {
+      for (const [about, ...call] of [...asked, ...unread.map(call => ['once', ...call])]) {
         assert.deepEqual(await agent.send(use(...call)), result, `${answer} to ${use(...call)}`)
         const seen = questions.splice(0)
-        assert.deepEqual(seen.map(({ command, tool }) => command ?? tool), [about], use(...call))
+        assert.deepEqual(seen.map(aboutOf), [about], use(...call))
         const [, input] = call
-        const shown = typeof input === 'string' ? input : (about === 'outside' && input.command) || JSON.stringify(input)
+        const shown = [input, input.command, JSON.stringify(input)].find(text => typeof text === 'string')
         assert.ok(seen[0].title && (seen[0].detail === about || seen[0].detail.includes(shown)), JSON.stringify(seen[0]))
       }
       for (const call of free) assert.deepEqual([await agent.send(use(...call)), ...questions], [{ status: 'answer', text: 'ran' }], use(...call))

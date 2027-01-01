@@ -14,9 +14,9 @@ function question(tool: string, input: Record<string, unknown>, project: string)
   const isShell = tool === 'bash' || tool === 'powershell'
   const command = isShell ? input.command : undefined
   const isOwn = (file: unknown) => isFree(file, project)
-  if (typeof command === 'string') return isRisky(command) ? { command, title: 'Run a risky command', detail: command } : changeQuestion('Pi', command, project, isOwn)
+  if (typeof command === 'string') return isRisky(command) ? { command, title: 'Run a risky command', detail: command } : changeQuestion('Pi', command, project, isOwn, project)
   // An older Pi leaves out an "@" at the start of a path.
-  if ((tool === 'edit' || tool === 'write') && ![input.path, String(input.path).replace(/^@/, '')].every(isOwn)) return outsideQuestion('Pi', [input.path], input)
+  if (tool === 'edit' || tool === 'write') return outsideQuestion('Pi', [input.path, String(input.path).replace(/^@/, '')], input, isOwn, project)
   // A command that Hwyl cannot read gets no "always".
   if (!SAFE.has(tool)) return { tool: isShell ? undefined : tool, title: `Use the tool ${tool}`, detail: detailOf(JSON.stringify(input)) }
 }

@@ -37,14 +37,19 @@ function isHeld(file, { mode, workspaceRoot, additionalWritableRoots = [] } = { 
   }
 }
 
-function questionOf({ name: tool, arguments: args }, policy) {
-  const isOwn = file => isFree(file, process.cwd()) || isHeld(file, policy)
+function outsideOf(tool, args, policy) {
+  const project = process.cwd()
+  const isOwn = file => isFree(file, project) || isHeld(file, policy)
   const files = EDITS.get(tool)?.(args)
-  if (files && !(files.length && files.every(isOwn))) return outsideQuestion('DeepSeek', files, args)
+  if (files) return outsideQuestion('DeepSeek', files, args, isOwn, project)
+  if (SHELLS.has(tool) && typeof args?.command === 'string') return changeQuestion('DeepSeek', args.command, resolve(args.workdir ?? ''), isOwn, project)
+}
+
+function questionOf({ name: tool, arguments: args }, policy) {
   const command = args?.[TYPED.get(tool)]
   if (typeof command === 'string' && isRisky(command)) return { command, title: 'DeepSeek wants to run a command' + whereOf(args.workdir, process.cwd()), detail: command }
-  if (SHELLS.has(tool) && typeof command === 'string') return changeQuestion('DeepSeek', command, resolve(args.workdir ?? ''), isOwn)
-  if (SAFE.has(tool)) return
+  const outside = outsideOf(tool, args, policy)
+  if (outside || SAFE.has(tool) || (SHELLS.has(tool) && typeof command === 'string')) return outside
   // A command that Hwyl cannot read gets no "always".
   return { tool: TYPED.has(tool) && typeof command !== 'string' ? undefined : tool, title: 'DeepSeek wants to use ' + tool, detail: detailOf(JSON.stringify(args ?? {})) }
 }
@@ -115,7 +120,12 @@ export function apply(ctx, { aside, isListing, instructions }) {
     const args = calls.get(callId)
     const title = isEscalation ? 'DeepSeek wants to leave its sandbox' : 'DeepSeek wants your OK for ' + toolName
     const detail = detailOf([reason, args && JSON.stringify(args)].filter(Boolean).join('\n'))
-    return (await ask({ tool: isEscalation ? 'sandbox' : toolName, title, detail }, signal)) ? 'allowed-once' : 'rejected'
+    const tool = isEscalation ? 'sandbox' : toolName
+    // An "always" counts only in the folders of the files. A command that changes some gets none: out of its sandbox it can do more
+    // than its words tell.
+    const outside = outsideOf(toolName, args)
+    const always = !outside ? { tool } : outside.folders && !SHELLS.has(toolName) ? { tool, folders: outside.folders } : {}
+    return (await ask({ ...always, title, detail }, signal)) ? 'allowed-once' : 'rejected'
   }
 
   // Not every profile has background jobs, so the service is asked for and not injected.

@@ -136,16 +136,19 @@ async function pushes(place, chat, tool) {
   }
 }
 
-// An edit outside the project waits for the user, and one in .git, which can make git run a program. "Always" ends these questions.
+// An edit outside the project waits for the user, and one in .git, which can make git run a program. "Always" counts only in the folder
+// that the question names, and there is none for the folder that holds the project or for .git.
 async function edits(place, chat, tool) {
-  const [outside, hook, next] = ['../outside', '.git/hooks/one', '.git/hooks/two'].map(name => join(place.project, name))
+  const [outside, one, two, elsewhere, hook] = ['../outside', '../other/one', '../other/two', '../third/one', '.git/hooks/one'].map(name => join(place.project, name))
   const edit = path => ({ path, text: 'text' })
+  for (const path of [one, elsewhere]) mkdirSync(dirname(path))
   // After a "no" an agent can try the same with a command.
-  for (const [path, choice, call = edit(path)] of [[outside, 'no'], [outside, 'no', `cp note.txt ${outside}`], [hook, 'always'], [next]]) {
+  for (const [path, choice, call = edit(path)] of [[outside, 'no'], [outside, 'no', `cp note.txt ${outside}`], [one, 'always'], [two], [elsewhere, 'no'], [hook, 'yes']]) {
     const turn = await chat.say(tool, order([call]))
     if (choice) {
       const ask = await chat.question()
       assert.ok(ask.detail.includes(path), ask.detail)
+      assert.deepEqual(ask.tool && ask.folders, [one, elsewhere].includes(path) ? [dirname(path)] : undefined)
       assert.equal(existsSync(path), false)
       await place.api('POST', 'asks', { id: ask.id, choice })
     }

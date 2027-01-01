@@ -5,17 +5,19 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { changeQuestion } from '../../lib/changed.mjs'
 import { quoted } from '../../lib/gate.mjs'
+import { isFree } from '../../lib/inside.mjs'
 import { cleanEnv } from '../../lib/marks.mjs'
 import { isReading } from '../../lib/reading.mjs'
 import { detailOf, isRisky, outsideQuestion, whereOf } from '../../lib/risky.mjs'
 import { home, readJson, writeJson } from '../../lib/room.mjs'
 import { appData, call as callServer, cliPath, conversationFile, IDLE, post } from './antigravity.mjs'
-import { TYPED } from './typed.mjs'
+import { GUARDED, TYPED } from './typed.mjs'
 
 const GATE = fileURLToPath(new URL('./gate.mjs', import.meta.url))
 const LIMIT_MS = 30_000
@@ -280,8 +282,11 @@ function questionOf(tool, { resource = {}, actionDescription }, cwd) {
   if (isShell && isOutside && isHwylCommand(words)) return
   // A risky command gets a question of its own, which "always" does not cover.
   if (typeof words === 'string' && isRisky(words)) return { command: words, title, detail: words }
-  if (isShell) return isOutside ? { tool: 'unsandboxed', title, detail: words } : undefined
-  if (tool.name === 'write_file' || tool.name === 'edit_file') return outsideQuestion('Antigravity', [args.Path], args)
+  // Out of its sandbox a command can do more than its words tell, so one that changes files outside the project gets no "always".
+  const isChange = () => changeQuestion('Antigravity', words, resolve(cwd, String(args.Cwd ?? '')), file => isFree(file, cwd, cwd, GUARDED), cwd)
+  if (isShell) return isOutside ? { tool: isChange() ? undefined : 'unsandboxed', title, detail: words } : undefined
+  // The gate lets the agent's own files pass.
+  if (tool.name === 'write_file' || tool.name === 'edit_file') return outsideQuestion('Antigravity', [args.Path], args, () => false, cwd, cwd, GUARDED)
   const name = action === 'mcp' ? target : (tool.name ?? action)
   // A command that Hwyl cannot read gets no "always".
   const isUnread = typeof words !== 'string' && (tool.name in TYPED || action === 'command' || action === 'unsandboxed')

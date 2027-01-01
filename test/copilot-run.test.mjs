@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { after, afterEach, test } from 'node:test'
 
 import { run } from '../connectors/copilot/run.mjs'
-import { DIES, keepsPromises, use } from './promises.mjs'
+import { aboutOf, DIES, keepsPromises, use } from './promises.mjs'
 
 // Stands for Copilot, see promises.mjs. It asks the hook of Hwyl first. A call that the hook has nothing to say about could run by
 // the settings of the user, so a "no" that comes only after that is "too late". It talks through the other end of Hwyl's client.
@@ -147,10 +147,11 @@ keepsPromises('Copilot', {
   asked: [
     ['git push', 'bash', { command: 'git push' }],
     ['store_memory', 'store_memory', { fact: 'x' }],
-    ['outside', 'create', { path: '../x' }],
-    ['outside', 'bash', { command: 'touch ../x' }],
+    ['outside other', 'create', { path: '../other/x' }],
+    ['outside other', 'bash', { command: 'touch ../other/x' }],
+    ['once', 'create', { path: '.git/x' }],
     // Copilot takes this for two files.
-    ['outside', 'apply_patch', '*** Begin Patch\n*** Add File: x\r*** Add File: ../x\n+y\n*** End Patch'],
+    ['once', 'apply_patch', '*** Begin Patch\n*** Add File: x\r*** Add File: ../x\n+y\n*** End Patch'],
   ],
   unread: [['bash', { script: 'git push' }], ['bash', { command: ['git', 'push'] }], [null, { command: 'git push' }]],
   free: [['bash', { command: 'pnpm test' }], ['create', { path: 'x' }], ['apply_patch', '*** Begin Patch\r\n*** Add File: x\r\n+y\r\n*** End Patch']],
@@ -175,20 +176,20 @@ test('Copilot: what a rule or its sandbox wants a person for is asked, and a sid
   const aside = await open({ isAside: true, ask: question => (questions.push(question), true) })
   const call = (agent, words) => agent.send('use ' + JSON.stringify(words)).then(({ text }) => text)
   const calls = [
-    // A rule of the user's company wants a person each time. Without a tool the page offers no "always".
-    [['bash', { command: 'cat x' }, { managedApprovalRequired: true }], undefined, 'Copilot wants to use shell'],
+    // A rule of the user's company wants a person each time.
+    [['bash', { command: 'cat x' }, { managedApprovalRequired: true }], 'once', 'Copilot wants to use shell'],
     [['bash', { command: 'cat x' }, { requestSandboxBypass: true }], 'sandbox', 'Copilot wants to leave its sandbox'],
     // The tool of a server. Another server can have one of the same name.
     [['write', { text: 'x' }, { kind: 'mcp', serverName: 'notes' }], 'notes write', 'Copilot wants to use notes write'],
-    [['write', { text: 'x' }, { kind: 'mcp', serverName: 'notes', toolName: null }], undefined, 'Copilot wants to use notes'],
+    [['write', { text: 'x' }, { kind: 'mcp', serverName: 'notes', toolName: null }], 'once', 'Copilot wants to use notes'],
     // A hook of the user.
     [['bash', { command: 'cat x' }, { kind: 'hook' }], 'bash', 'Copilot wants to use bash'],
     // A tool that Hwyl does not know, also when it says that it only writes a file.
     [['new_tool', { path: 'x' }, { kind: 'write' }], 'new_tool', 'Copilot wants to use new_tool'],
   ]
-  for (const [words, tool, title] of calls) {
+  for (const [words, about, title] of calls) {
     assert.equal(await call(agent, words), 'refused')
-    assert.deepEqual(questions.splice(0).map(question => [question.tool, question.title]), [[tool, title]])
+    assert.deepEqual(questions.splice(0).map(question => [aboutOf(question), question.title]), [[about, title]])
   }
   // Copilot asks again before it does something, and then in its own words.
   const others = [['view', { path: 'x' }, { kind: 'write' }], ['bash', { command: 'cat x' }, { fullCommandText: 'touch x' }]]

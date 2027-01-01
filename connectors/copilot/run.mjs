@@ -91,9 +91,8 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   // The plan of a session is in Copilot's own folder for it.
   const isOwn = file => isFree(file, cwd) || isInside(file, join(home(), 'session-state', sessionId), cwd)
   function outsideOf(tool, args) {
-    if (SHELLS.has(tool)) return changeQuestion('Copilot', String(args?.command ?? ''), cwd, isOwn)
-    const files = EDITS.has(tool) ? filesOf(tool, args) : undefined
-    if (files && !(files.length && files.every(isOwn))) return outsideQuestion('Copilot', files, args)
+    if (SHELLS.has(tool)) return changeQuestion('Copilot', String(args?.command ?? ''), cwd, isOwn, cwd)
+    if (EDITS.has(tool)) return outsideQuestion('Copilot', filesOf(tool, args), args, isOwn, cwd)
   }
   // The tool calls that our hook sent to the user.
   const questions = new Set()

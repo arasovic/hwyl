@@ -7,7 +7,7 @@ import { json } from 'node:stream/consumers'
 import { after, afterEach, test } from 'node:test'
 
 import { lastingNode } from '../lib/gate.mjs'
-import { DIES, keepsPromises } from './promises.mjs'
+import { aboutOf, DIES, keepsPromises } from './promises.mjs'
 
 // Stands for the engine of the Antigravity app, see promises.mjs. It asks the hook of Hwyl first, and then goes by its settings.
 // A call that the hook lets pass would run when these do not ask, so a "no" that comes only after that is "too late". A third word
@@ -196,7 +196,7 @@ async function check(agent, rows) {
   const results = await send(agent, rows.map(([, ...call]) => call))
   const asked = questions.splice(0)
   assert.deepEqual(results.map((result, i) => [result, ...rows[i].slice(1)]), rows.map(([about, ...call]) => [about ? 'refused' : 'ran', ...call]))
-  assert.deepEqual(asked.map(({ command, tool }) => command ?? tool), rows.map(([about]) => about).filter(Boolean))
+  assert.deepEqual(asked.map(aboutOf), rows.map(([about]) => about).filter(Boolean))
   return asked
 }
 
@@ -206,9 +206,11 @@ test('Antigravity: an edit outside the project, and what can run a program now o
   let session
   const agent = await open({ ask, onSession: id => (session = id) })
   await check(agent, [
-    ...['../work-2/x', 'out/x', notes('another'), '.git/config', '.agents/hooks.json', '.agent/hooks.json', '_agents/hooks.json', '.AGENTS/hooks.json'].map(Path => ['outside', 'write_file', { Path }]),
+    ['outside work-2', 'write_file', { Path: '../work-2/x' }],
+    ['outside another', 'write_file', { Path: notes('another') }],
+    ...['out/x', '../work-2/.agents/x', '.git/config', '.agents/hooks.json', '.agent/hooks.json', '_agents/hooks.json', '.AGENTS/hooks.json'].map(Path => ['once', 'write_file', { Path }]),
     ...['deep/x', '.github/x', notes(session)].map(Path => [undefined, 'write_file', { Path }]),
-    ['outside', 'edit_file', { Path: '.git/config' }],
+    ['once', 'edit_file', { Path: '.git/config' }],
     // Asked as a command, so that "always" for the tool does not cover it.
     ['git push', 'run_workflow', { Script: 'git push' }],
     ['git push', 'manage_task', { Action: 'send_input', Input: 'git push' }],
@@ -230,6 +232,10 @@ test('Antigravity: a command needs a yes to leave the sandbox, unless it only ta
   const [first] = await check(await open({ ask }), [
     outside('unsandboxed', 'curl x.invalid', { Cwd: '/x' }),
     outside('unsandboxed', 'curl x.invalid', { BypassSandbox: 'true' }),
+    outside('unsandboxed', 'touch x', { Cwd: 'deep' }),
+    outside('once', 'touch ../work-2/x', { Cwd: '' }),
+    outside('once', 'touch x', { Cwd: '../work-2' }),
+    outside('once', 'touch .agents/x'),
     outside(undefined, 'hwyl who --all'),
     // What it says to others is no command, whatever that names. In the sandbox it is one like any other.
     outside(undefined, message),
@@ -248,7 +254,7 @@ test('Antigravity: what the engine asks past the hook needs a yes too, and in a 
     // In a side chat all of these get a no.
     [undefined, 'run_command', 'command', { CommandLine: 'touch x' }],
     ['read_file', 'read_file', 'write_file', {}],
-    ['outside', 'write_file', 'read_file', {}],
+    ['once', 'write_file', 'read_file', {}],
     ['unsandboxed', 'run_command', 'command', { CommandLine: 'cat x', BypassSandbox: 'true' }],
     ['unsandboxed', 'run_command', 'unsandboxed', { CommandLine: 'cat x' }],
     ['run_command', 'run_command', 'write_file', { CommandLine: 'hwyl who', BypassSandbox: true }],

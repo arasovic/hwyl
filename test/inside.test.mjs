@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
 
-import { isFree, isInside } from '../lib/inside.mjs'
+import { isFree, isInside, placeOf } from '../lib/inside.mjs'
 
 // An edit in the project runs without a question. So what cannot be told, and what can make a tool run a program, is outside.
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'hwyl-inside-')))
@@ -127,4 +127,32 @@ test('an edit of a temporary file is free as well, but not one of what can run p
   // The project itself can be a temporary folder.
   free(true, ['x', '../x'], join(root, 'tmp', 'clone'))
   free(false, ['.tool/x', '../../x'], join(root, 'tmp', 'clone'))
+})
+
+test('an "always" counts in the repository of a file or in its folder, and nowhere for what can run programs or for a folder that holds much more', () => {
+  const at = (place, files, from = project, cwd = from) => files.forEach(file => assert.equal(placeOf(file, from, cwd, /^\.(git|tool)$/i), place, file))
+  folders('.git', 'app/.tool', 'app/repo/.git', 'deep/.tool', '../other/repo/.git', '../other/repo/src', '../other/bare/objects', '../other/bare/refs', '../work/shop')
+  writeFileSync(join(other, 'bare', 'HEAD'), 'ref: refs/heads/main\n')
+  at(join(other, 'repo'), ['../other/repo/x', '../other/repo/src/new/x'])
+  at(join(other, 'deep'), ['../other/deep/x', join(other, 'deep', 'x'), '~/other/deep/x', 'file://' + join(other, 'deep', 'x')])
+  at(undefined, ['../other/repo/.git/hooks/x', '../other/repo/.tool', '../other/repo/.tool/x', '../other/.tool/deep/x', '../other/bare/hooks/x', undefined, 'a\0b'])
+  // The home folder, and what holds it.
+  at(undefined, ['../x', '~/x', '/x'])
+  at(undefined, [join(root, 'x')], '/usr')
+  folders('../.git')
+  at(undefined, ['../x'])
+  at(join(other, 'deep'), ['../other/deep/x'])
+  // The folder with all projects, unless they are one repository.
+  const work = join(root, 'work')
+  at(undefined, ['../x'], join(work, 'shop'))
+  folders('../work/.git')
+  at(work, ['../x', '../lib/x'], join(work, 'shop'))
+  // A link counts by where it leads. The last one is another file for some tools.
+  link('out', '../other/deep')
+  link('.git/hooks', '../../other/hooks')
+  link('app/.tool/run', '../repo/run')
+  link('deep/.tool/run', '../../../other/run')
+  at(join(other, 'deep'), ['out/x'])
+  at(undefined, ['../other/hooks/x', 'app/repo/run', 'out/../x'])
+  at(undefined, ['../../other/run'], project, join(project, 'deep'))
 })

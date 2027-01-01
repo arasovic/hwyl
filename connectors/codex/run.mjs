@@ -124,7 +124,7 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
       if (isAside) return { decision: !networkApprovalContext && script && isReading(script) ? 'accept' : 'decline' }
       const texts = [command, script, ...(commandActions ?? []).map(action => action.command)]
       if (command && !networkApprovalContext && !texts.some(text => text && (isRisky(text) || isShell(text)))) {
-        const question = changeQuestion('Codex', script, folder ?? cwd, isOwn)
+        const question = changeQuestion('Codex', script, folder ?? cwd, isOwn, cwd)
         return { decision: !question || (await allowed(question)) ? 'accept' : 'decline' }
       }
       const detail = [networkApprovalContext && 'Network access to ' + networkApprovalContext.host, script || reason].filter(Boolean).join('\n') || JSON.stringify(request)
@@ -137,8 +137,8 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
       if (isAside) return { decision: 'decline' }
       const changes = edits.get(thread + itemId) ?? []
       const files = changes.flatMap(({ path, kind }) => [path, kind?.move_path].filter(Boolean))
-      const isFine = files.length > 0 && files.every(isOwn)
-      return { decision: isFine || (await allowed(outsideQuestion('Codex', files, changes))) ? 'accept' : 'decline' }
+      const question = outsideQuestion('Codex', files, changes, isOwn, cwd)
+      return { decision: !question || (await allowed(question)) ? 'accept' : 'decline' }
     },
     'item/permissions/requestApproval': async ({ permissions, reason }) => {
       const detail = ((reason ?? '') + '\n' + JSON.stringify(permissions)).trim()

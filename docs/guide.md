@@ -98,8 +98,10 @@ Agents that Hwyl starts read, edit and run commands in the project without askin
 
 - commands that push, merge, publish, deploy or delete, such as `git push`, `npm publish`, `terraform apply` or `rm -r`
 - `opencode api`, except with `GET`, because it can also answer what OpenCode asks you
-- a change to a file outside the project, or to one in `.git`, which can make git run a program. This goes for edits, and for commands such as `cp a ../b` or `echo a > ../b`. Temporary files do not count. Neither do the plans that Claude Code, Copilot, Grok Build and Antigravity write for themselves, and the memory of Claude Code. Always allow here ends these questions for that agent until Hwyl closes, which helps when it works with a second folder. Antigravity and DeepSeek can ask once more, because their sandbox asks too.
+- a change to a file outside the project, or to one in `.git`, which can make git run a program. This goes for edits, and for commands such as `cp a ../b` or `echo a > ../b`. Temporary files do not count. Neither do the plans that Claude Code, Copilot, Grok Build and Antigravity write for themselves, and the memory of Claude Code.
 - tools with unknown effects, such as those of an MCP server, and tools that publish, such as `PublishPlugin` of Claude Code
+
+When an agent works with a second folder, Always allow in `/path/to/b` ends the questions about files there, for that agent and until Hwyl closes. The folder is the repository of the file, or the file's own folder when it is in none. There is no such button for a file that can run programs, such as one in `.git`, nor for one directly in your home folder, or in a folder that holds the project and is no repository. DeepSeek can ask once more, because its sandbox asks too. And when a command that changes files there has to leave the sandbox of Antigravity or DeepSeek, you are asked each time, because out of the sandbox it can do more than its words tell.
 
 These rules know the common commands. They are a seatbelt, and a script gets past them. So does a program that changes files by itself, such as git or npm. For a branch that matters, set up a rule on GitHub, or wherever your project is, that makes no exception for you. Agents push with your account.
 
@@ -111,7 +113,7 @@ Each folder counts for itself, also a worktree of a project that you trust. Your
 
 Antigravity, Grok Build and OpenCode agents also ask before they edit the settings in the project that they read, because those can name programs too: Antigravity about `.agents`, OpenCode about `.opencode` and `opencode.json`, and Grok Build about `.grok`, `.claude`, `.cursor` and `.mcp.json`. A file or folder that one of these only links to counts too.
 
-What your OpenCode settings deny stays denied, also after your yes. What they would only ask about runs without a question, unless it is named above. When they ask about folders outside the project (`external_directory`), a command that works in such a folder and does more than read waits for your OK too. Always allow here ends these questions for that agent.
+What your OpenCode settings deny stays denied, also after your yes. What they would only ask about runs without a question, unless it is named above. When they ask about folders outside the project (`external_directory`), a command that works in such a folder and does more than read waits for your OK too. There too, Always allow counts only for the folder that it names.
 
 The sandbox of Copilot is off for agents that Hwyl starts, also when your Copilot settings switch it on, because they could not talk to Hwyl from there.
 
