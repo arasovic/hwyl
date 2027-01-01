@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request as ask } from 'node:http'
-import { connect } from 'node:net'
+import { connect, Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -152,7 +152,8 @@ test('a stranger on an old port of Hwyl cannot pass for it, also with the help o
   // It no longer listens, so that Hwyl could have the port. But a browser would still send over a connection that is open there.
   const tab = connect(old.port, '127.0.0.1')
   await Promise.all([once(tab, 'connect'), once(old.server, 'connection')])
-  old.server.close()
+  // Not its own close(): from Node 26.4 on that also ends a connection without a request.
+  Server.prototype.close.call(old.server)
   const beside = await serve(t, { port: old.port })
   assert.notEqual(beside.page.port, old.port)
   await beside.stop()
