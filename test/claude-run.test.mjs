@@ -66,7 +66,7 @@ const open = async options => {
 
 keepsPromises('Claude', {
   open,
-  asked: [...['Bash', 'PowerShell', 'Monitor'].map(tool => ['git push', tool, { command: 'git push' }]), ['mcp__ops__run', 'mcp__ops__run', { command: 'ls' }], ['outside', 'Write', { file_path: '../x' }], ['outside', 'Bash', { command: 'touch ../x' }], ['outside', 'NotebookEdit', { notebook_path: '.git/x' }]],
+  asked: [...['Bash', 'PowerShell', 'Monitor'].map(tool => ['git push', tool, { command: 'git push' }]), ['mcp__ops__run', 'mcp__ops__run', { command: 'ls' }], ['outside other', 'Write', { file_path: '../other/x' }], ['outside other', 'Bash', { command: 'touch ../other/x' }], ['once', 'NotebookEdit', { notebook_path: '.git/x' }]],
   unread: [['Bash', { script: 'git push' }], ['Bash', { command: ['echo hi', 'git push'] }], ['PowerShell', { script: 'git push' }], ['Monitor', { script: 'git push' }]],
   // The last three are its own notes.
   free: [['Bash', { command: 'pnpm test' }], ['Monitor', { ws: { url: 'ws://x.invalid' } }], ['Edit', { file_path: 'x' }], ['Agent', { prompt: 'git push' }], ['Write', { file_path: folder + '-config/projects/x/memory/fact.md' }], ['Write', { file_path: folder + '-config/plans/x.md' }], ['Bash', { command: `mkdir ${folder}-config/projects/x/memory/more` }]],
@@ -85,7 +85,7 @@ test('Claude: the question says where a command runs, and names a tool that Clau
   await call('PowerShell', { command: 'Remove-Item src > ../log' }, { isOwn: true })
   assert.deepEqual(questions, [
     { command: 'git push', title: `Claude wants to run a command in ${folder}/packages/b`, detail: 'git push' },
-    { tool: 'outside', title: 'Claude wants to change a file outside the project, or one that can run programs', detail: `${folder}-b/x\n\ntouch x` },
+    { tool: 'outside', folders: [folder + '-b'], title: 'Claude wants to change a file outside the project, or one that can run programs', detail: `In ${folder}-b:\n${folder}-b/x\n\ntouch x` },
     { tool: 'RemoteTrigger', title: 'Claude wants to use RemoteTrigger', detail: '{"command":"ls"}\nStart a run' },
     { tool: 'PowerShell', title: 'Claude wants to use PowerShell', detail: '{"command":"Remove-Item src > ../log"}' },
   ])

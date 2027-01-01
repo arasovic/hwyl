@@ -136,8 +136,9 @@ keepsPromises('Codex', {
   asked: [
     // Nobody sees what it types into a shell.
     ...['git push', 'git checkout .', 'zsh -l', 'env -i A=1 bash'].map(command => [command, ...shell(command)]),
+    ...[edit(['x'], ['../other/x']), edit(['x', '../other/x']), shell(`touch x "it's"`, { workdir: join(dirname(root), 'other') })].map(call => ['outside other', ...call]),
     // The last one is as from a Codex that does not say what it changes.
-    ...[edit(['x'], ['../x']), edit(['x', '../x']), edit(['.git/hooks/x']), edit(), shell(`touch x "it's"`, { workdir: dirname(root) })].map(call => ['outside', ...call]),
+    ...[edit(['x', '../x']), edit(['../other/x', '.git/hooks/x']), edit()].map(call => ['once', ...call]),
   ],
   // The hook refuses these without a question, see below.
   unread: [],

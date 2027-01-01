@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
 import { run } from '../connectors/opencode/run.mjs'
-import { DIES, keepsPromises } from './promises.mjs'
+import { aboutOf, DIES, keepsPromises } from './promises.mjs'
 
 // Stands for the server of OpenCode, see promises.mjs. As the real one it asks the plugin before each call, and again for all that it
 // checks while the call runs, where it knows what a script does by the id of the script. The settings of this user ask about all of
@@ -50,7 +50,8 @@ async function use(sessionID, tool, input, { folder = load(sessionID).location.d
   const edit = path => check('edit', [resolve(folder, path.replace('~', HOME))])
   const work = {
     async shell({ command, workdir = '' }) {
-      if ((command + workdir).includes('..')) await check('external_directory', [resolve(folder, '..') + '/*'])
+      const [away] = /\.\.[\w/]*/.exec(command + ' ' + workdir) ?? []
+      if (away) await check('external_directory', [resolve(folder, away) + '/*'])
       await check('shell', String(command).split(' && '))
     },
     read: () => check('external_directory', [resolve(folder, '..') + '/*']),
@@ -176,26 +177,29 @@ const script = code => ['execute', { code }]
 // What the user reads first in each question, and the calls that it comes from.
 const ASKED = [
   // OpenCode can take "gpu:" for another computer, and takes a URL for the name of a folder.
-  ...['../x', '~/x', '.git/config', '.opencode/x', 'opencode.json', 'opencode.jsonc', 'gpu:~/x', 'gpu:/x', 'gpu:\\x', 'gpu:C:\\x', `file:../../..${project}/x`].map(path => [['outside: ' + path], ...write(path)]),
-  [['outside: x'], 'write', { path: 'x', machine: 'other' }],
+  ...['../x', '../other/.opencode/x', '~/x', '.git/config', '.opencode/x', 'opencode.json', 'opencode.jsonc', 'gpu:~/x', 'gpu:/../../other/x', 'gpu:\\x', 'gpu:C:\\x', `file:../../..${project}/x`].map(path => [['once: ' + path], ...write(path)]),
+  [['outside other: ../other/x'], ...write('../other/x')],
+  [['once: ../other/x'], 'write', { path: '../other/x', machine: 'other' }],
   // The session that calls works in another folder.
-  [['outside: x'], ...write('x'), { folder: root }],
-  ...['*** Add', ' *** Update', '*** Delete'].map(head => [['outside: ../x'], 'patch', { patchText: head + ' File: ../x' }]),
+  [[`once: In ${root}:`], ...write('x'), { folder: root }],
+  ...['*** Add', ' *** Update', '*** Delete'].map(head => [['outside other: ../other/x'], 'patch', { patchText: head + ' File: ../other/x' }]),
   // OpenCode reads a name up to the line feed.
-  [['outside: x'], 'patch', { patchText: '*** Update File: x\n*** Move to: x\r/../../x' }],
-  [['outside: {"patchText":"no file"}'], 'patch', { patchText: 'no file' }],
+  [['once: x\r/../../x'], 'patch', { patchText: '*** Update File: x\n*** Move to: x\r/../../x' }],
+  [['once: {"patchText":"no file"}'], 'patch', { patchText: 'no file' }],
   [['git push on other in /x'], 'shell', { command: 'git push', machine: 'other', workdir: '/x' }],
   [['shell: {"command":"ls","machine":"other"}'], 'shell', { command: 'ls', machine: 'other' }],
   [['shell: {"command":"ls","workdir":"gpu:~/x"}'], 'shell', { command: 'ls', workdir: 'gpu:~/x' }],
-  [['external_directory: cd .. && make'], 'shell', { command: 'cd .. && make' }],
-  [[`outside: ${root}/x`], 'shell', { command: 'cd .. && touch x' }, { effect: 'allow' }],
-  [[`outside: ${root}/x`], 'shell', { command: 'touch x', workdir: '..' }],
+  [['once: cd .. && make'], 'shell', { command: 'cd .. && make' }],
+  [['external_directory other: cd ../other && make'], 'shell', { command: 'cd ../other && make' }],
+  [[`outside other: ${root}/other/x`], 'shell', { command: 'cd ../other && touch x' }, { effect: 'allow' }],
+  [[`once: In ${root}:`], 'shell', { command: 'touch x', workdir: '..' }],
+  [[`once: ${project}/../other/.opencode/x`], 'shell', { command: 'touch ../other/.opencode/x' }, { effect: 'allow' }],
   [['cd .. && git push'], 'shell', { command: 'cd .. && git push' }],
-  [['external_directory: cd .. && make'], ...script('await tools.shell({ command: "cd .. && make" })')],
+  [['external_directory other: cd ../other && make'], ...script('await tools.shell({ command: "cd ../other && make" })')],
   // These also need the user when the settings allow everything. The first two can also answer what OpenCode asks.
   [['opencode api POST /api/x'], 'shell', { command: 'opencode api POST /api/x' }, { effect: 'allow' }],
   [['opencode api post /api/x'], ...script('await fetch("opencode:///api/x", { method: "POST" })'), { effect: 'allow' }],
-  [['outside: ../x', `outside: ${root}/y`], ...script('await tools.write({ path: "../x" }); await Bun.write("../y")'), { effect: 'allow' }],
+  [['once: ../x', `once: ${root}/y`], ...script('await tools.write({ path: "../x" }); await Bun.write("../y")'), { effect: 'allow' }],
   [['fetch POST: {"method":"POST"}'], ...script('await fetch("https://x.invalid", { method: "POST" })'), { effect: 'allow' }],
   // OpenCode names only a part of the command here.
   [['cd src && ls'], 'shell', { command: 'cd src && ls' }, { insists: { resources: ['ls'] } }],
@@ -234,7 +238,7 @@ describe('OpenCode as an agent that Hwyl starts', { concurrency: 8, timeout: 60_
   })
 
   test('OpenCode: what leaves the project or this computer needs a yes, also in a script, and an "always" is for that agent only', async () => {
-    const about = ({ command, tool, title, detail }) => (command ? command + /( on \S+)?( in \S+)?$/.exec(title)[0] : `${tool}: ${detail.split('\n')[0]}`)
+    const about = question => (question.command ? question.command + /( on \S+)?( in \S+)?$/.exec(question.title)[0] : `${aboutOf(question)}: ${question.detail.split('\n')[0]}`)
     const { id: chat } = createChat({ cwd: project, title: 'Shop' })
     for (const choice of ['always', 'no']) {
       const { id } = addMember({ tool: 'opencode', session: choice, chat, cwd: project })

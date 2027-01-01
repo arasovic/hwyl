@@ -109,8 +109,8 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   const notes = new Set(['plans', 'agent-memory'].map(name => join(config, name)))
   function outsideOf(tool, input, folder = usual) {
     const isOwn = file => isFree(file, usual, folder) || [...notes].some(place => isInside(file, place, folder))
-    if (SHELLS.includes(tool) && WORKS.includes(tool)) return changeQuestion('Claude', String(input.command ?? ''), folder, isOwn)
-    if (EDITS.includes(tool) && !isOwn(fileOf(input))) return outsideQuestion('Claude', [fileOf(input)], input)
+    if (SHELLS.includes(tool) && WORKS.includes(tool)) return changeQuestion('Claude', String(input.command ?? ''), folder, isOwn, usual)
+    if (EDITS.includes(tool)) return outsideQuestion('Claude', [fileOf(input)], input, isOwn, usual, folder)
   }
   const initId = randomUUID()
   const ready = Promise.withResolvers()

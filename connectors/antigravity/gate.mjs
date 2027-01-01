@@ -6,6 +6,7 @@ import { join } from 'node:path'
 
 import { isFree } from '../../lib/inside.mjs'
 import { isReading, ONLY_READ } from '../../lib/reading.mjs'
+import { GUARDED } from './typed.mjs'
 
 const NOBODY = 'Nobody can answer here. Put the question in your final message.'
 const ALLOW = { decision: 'allow' }
@@ -16,8 +17,6 @@ const FREE = [...READS, 'invoke_subagent', 'define_subagent', 'manage_subagents'
 const TASK_ACTIONS = ['list', 'status', 'kill']
 const WRITES = ['write_file', 'edit_file']
 const TIMER_SECONDS = 600
-// What is in .git can make git run a program. From a folder with one of the other names Antigravity runs the project's hooks.
-const GUARDED = /^(\.git|[._]agents?)$/i
 
 const [mode, brain] = process.argv.slice(2)
 

@@ -326,7 +326,7 @@ function askCard(ask) {
   const hint = make('p', { textContent: 'This is long. Scroll to the end before you allow it.', hidden: true })
   // Only the browser knows how many rows a text takes, and that changes with the window.
   new ResizeObserver(() => (hint.hidden = detail.scrollHeight <= detail.clientHeight)).observe(detail)
-  return needCard(id, title, detail, hint, buttons, ask.tool && button('Always allow here', () => settle('always'), { className: 'more' }))
+  return needCard(id, title, detail, hint, buttons, ask.tool && button('Always allow ' + (ask.folders ? 'in ' + listed(ask.folders) : 'here'), () => settle('always'), { className: 'more' }))
 }
 
 function questionCard(message) {

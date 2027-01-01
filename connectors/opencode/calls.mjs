@@ -6,7 +6,7 @@ import { changeQuestion } from '../../lib/changed.mjs'
 import { isHwylMessage } from '../../lib/gate.mjs'
 import { isFree, patched } from '../../lib/inside.mjs'
 import { isReading } from '../../lib/reading.mjs'
-import { detailOf, isRisky, outsideQuestion, whereOf } from '../../lib/risky.mjs'
+import { detailOf, inPlaces, isRisky, outsideQuestion, whereOf } from '../../lib/risky.mjs'
 
 const EDITS = new Set(['write', 'edit', 'patch'])
 // "execute" runs JavaScript that can only call other tools, the web and, with a setting of OpenCode, files. Each of those is
@@ -25,6 +25,8 @@ const LOOKS = /^(GET|HEAD|OPTIONS)$/i
 const ELSEWHERE = /^(file:|[^/:]{2,}:([/~\\]|[a-z]:[/\\]))/i
 const isOutside = (file, project, cwd) => ELSEWHERE.test(file) || !isFree(file, project, cwd, GUARDED)
 const isAway = input => !!input?.machine || ELSEWHERE.test(input?.workdir)
+// What is not here has no folder for an "always" either.
+const editQuestion = (files, change, isOwn, project, cwd) => outsideQuestion('OpenCode', files, change, isOwn, ...(change?.machine || files.some(file => ELSEWHERE.test(file)) ? [] : [project, cwd, GUARDED]))
 
 const filesOf = (tool, input) => (tool === 'patch' ? patched(input?.patchText) : [input?.path])
 
@@ -53,13 +55,9 @@ export function questionOf(tool, input, { project, cwd = project }) {
     if (question) return question
     const folder = resolve(cwd, String(input.workdir ?? '').replace(/^~(?=\/|$)/, homedir()))
     // On another computer each command needs the user.
-    if (!isAway(input)) return changeQuestion('OpenCode', input.command, folder, file => !isOutside(file, project, cwd))
+    if (!isAway(input)) return changeQuestion('OpenCode', input.command, folder, file => !isOutside(file, project, cwd), project, GUARDED)
   }
-  if (EDITS.has(tool)) {
-    const files = filesOf(tool, input)
-    const isOwn = !input?.machine && files.length > 0 && files.every(file => !isOutside(file, project, cwd))
-    return isOwn ? undefined : outsideQuestion('OpenCode', files, input)
-  }
+  if (EDITS.has(tool)) return editQuestion(filesOf(tool, input), input, file => !input?.machine && !isOutside(file, project, cwd), project, cwd)
   if (!SAFE.has(tool)) return toolQuestion(tool, input)
 }
 
@@ -70,10 +68,10 @@ export function permissionQuestion({ action, resources, metadata, effect }, { pr
   if (action === 'webfetch' && metadata?.method && !LOOKS.test(metadata.method)) return toolQuestion(`fetch ${metadata.method}`, metadata)
   // An edit was judged by its call. A script can also write by itself, so there only the files of the edits that it called were.
   const isJudged = file => EDITS.has(calls[0]?.tool) || calls.some(call => EDITS.has(call?.tool) && filesOf(call.tool, call.input).some(path => resolve(cwd, String(path)) === resolve(cwd, file)))
-  if (action === 'edit' && resources.some(file => isOutside(file, project, cwd) && !isJudged(file))) return outsideQuestion('OpenCode', resources, metadata)
-  // A tool, so that "Always" on the page holds for all of these. A command that was asked about got its yes as a whole.
+  if (action === 'edit' && resources.length) return editQuestion(resources, metadata, file => !isOutside(file, project, cwd) || isJudged(file), project, cwd)
+  // A command that was asked about got its yes as a whole.
   const commands = calls.filter(call => call?.tool === 'shell' && !call.isAsked && !isReadingCall('shell', call.input)).map(({ input }) => input.command)
-  if (action === 'external_directory' && effect === 'ask' && commands.length) return { tool: action, title: 'OpenCode wants to run a command outside the project', detail: `${commands.join('\n')}\n\nin ${resources.join('\n')}` }
+  if (action === 'external_directory' && effect === 'ask' && commands.length) return inPlaces({ tool: action, title: 'OpenCode wants to run a command outside the project', detail: `${commands.join('\n')}\n\nin ${resources.join('\n')}` }, resources, project, cwd, GUARDED)
 }
 
 export const isReadingCall = (tool, input) => (tool === 'shell' ? !isAway(input) && isReading(input?.command) : READS.has(tool))

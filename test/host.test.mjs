@@ -38,7 +38,7 @@ test('a hook asks only for a session of the user that is in an open chat, and on
   assert.deepEqual(openAsks(), [])
 })
 
-test('"always" counts for one tool of one agent, and never for a command', async () => {
+test('"always" counts for one tool of one agent, in the folders that the question names, and never for a command', async () => {
   const tool = { tool: 'mail/send', title: 'Grok wants to use mail/send', detail: '{}' }
   const first = askJoined(joined, tool)
   choose('always')
@@ -49,7 +49,13 @@ test('"always" counts for one tool of one agent, and never for a command', async
   const always = askJoined(joined, command)
   choose('always')
   assert.equal(await always, true)
-  for (const [id, ask] of [[joined, command], [joined, { ...question, tool: tool.tool }], [joined, { ...tool, tool: 'mail/delete' }], [second, tool]]) {
+  // A folder stands for what is in it, and never for the tool everywhere.
+  const edit = (...folders) => ({ tool: 'outside', folders, title: 'Grok wants to change a file outside the project', detail: 'x' })
+  const both = askJoined(joined, edit('/a/b', '/c'))
+  choose('always')
+  assert.deepEqual([await both, await askJoined(joined, edit('/a/b/d')), await askJoined(joined, edit('/c', '/a/b'))], [true, true, true])
+  const elsewhere = [edit('/a'), edit('/a/bc'), edit('/c', '/d'), { ...edit('/c'), tool: 'sandbox' }, edit(), { ...edit(), tool: undefined }].map(ask => [joined, ask])
+  for (const [id, ask] of [...elsewhere, [second, edit('/c')], [joined, { ...tool, folders: ['/c'] }], [joined, command], [joined, { ...question, tool: tool.tool }], [joined, { ...tool, tool: 'mail/delete' }], [second, tool]]) {
     const answer = askJoined(id, ask)
     choose('no')
     assert.equal(await answer, false)
