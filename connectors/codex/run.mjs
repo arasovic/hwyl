@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { accessSync, constants } from 'node:fs'
 import { basename, delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { changeQuestion } from '../../lib/changed.mjs'
 import { exchange } from '../../lib/exchange.mjs'
 import { isFree } from '../../lib/inside.mjs'
 import { cleanEnv } from '../../lib/marks.mjs'
@@ -49,8 +50,9 @@ export async function models({ cwd }) {
 
 const firstLine = text => String(text).trim().split('\n')[0]
 
-// Codex reports a command as /bin/zsh -lc '...'
-const unwrap = command => (command.match(/^\S*sh\s+-l?c\s+(["']?)([\s\S]*)\1$/)?.[2] ?? command).replace(MARK, '')
+// Codex reports a command as /bin/zsh -lc '...', with its quotes as a shell reads them.
+const unquoted = text => text.replace(/'([^']*)'|"((?:\\[^]|[^"\\])*)"|\\([^])/g, (_, single, double, letter) => single ?? letter ?? double.replace(/\\([\\"$`])/g, '$1'))
+const unwrap = command => command.replace(/^\S*sh\s+-l?c\s+([^]*)$/, (_, script) => unquoted(script)).replace(MARK, '')
 
 function activity(item) {
   if (item.type === 'fileChange') return 'Editing ' + basename(item.changes[0]?.path ?? 'files')
@@ -105,6 +107,8 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     onSession?.(threadId)
   }
 
+  const isOwn = file => isFree(file, cwd)
+
   const allowed = async question => {
     try {
       return await ask(question) === true
@@ -119,7 +123,10 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
       const script = command ? unwrap(command) : undefined
       if (isAside) return { decision: !networkApprovalContext && script && isReading(script) ? 'accept' : 'decline' }
       const texts = [command, script, ...(commandActions ?? []).map(action => action.command)]
-      if (command && !networkApprovalContext && !texts.some(text => text && (isRisky(text) || isShell(text)))) return { decision: 'accept' }
+      if (command && !networkApprovalContext && !texts.some(text => text && (isRisky(text) || isShell(text)))) {
+        const question = changeQuestion('Codex', script, folder ?? cwd, isOwn)
+        return { decision: !question || (await allowed(question)) ? 'accept' : 'decline' }
+      }
       const detail = [networkApprovalContext && 'Network access to ' + networkApprovalContext.host, script || reason].filter(Boolean).join('\n') || JSON.stringify(request)
       const where = whereOf(folder, cwd)
       const wants = isShell(script) ? `open a shell${where}, and Hwyl does not see what it types there` : 'run a command' + where
@@ -130,8 +137,8 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
       if (isAside) return { decision: 'decline' }
       const changes = edits.get(thread + itemId) ?? []
       const files = changes.flatMap(({ path, kind }) => [path, kind?.move_path].filter(Boolean))
-      const isOwn = files.length > 0 && files.every(file => isFree(file, cwd))
-      return { decision: isOwn || (await allowed(outsideQuestion('Codex', files, changes))) ? 'accept' : 'decline' }
+      const isFine = files.length > 0 && files.every(isOwn)
+      return { decision: isFine || (await allowed(outsideQuestion('Codex', files, changes))) ? 'accept' : 'decline' }
     },
     'item/permissions/requestApproval': async ({ permissions, reason }) => {
       const detail = ((reason ?? '') + '\n' + JSON.stringify(permissions)).trim()

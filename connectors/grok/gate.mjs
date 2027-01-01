@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { changeQuestion } from '../../lib/changed.mjs'
 import { isFree, isInside } from '../../lib/inside.mjs'
 import { isReading, ONLY_READ } from '../../lib/reading.mjs'
 import { detailOf, isRisky, outsideQuestion } from '../../lib/risky.mjs'
@@ -34,8 +35,8 @@ const bare = file => String(file).replace(/^[\s\u0085"']+|[\s\u0085"']+$/g, '')
 // work in another folder than the chat.
 export function questionOf(tool, input, project, cwd = project) {
   const command = SHELLS.has(tool) ? input?.command : undefined
-  if (typeof command === 'string') return isRisky(command) ? { command, title: 'Grok wants to run a command', detail: command } : undefined
   const isOwn = file => isFree(file, project, cwd, GUARDED) || isPlan(file, cwd)
+  if (typeof command === 'string') return isRisky(command) ? { command, title: 'Grok wants to run a command', detail: command } : changeQuestion('Grok', command, cwd, isOwn)
   if (EDITS.has(tool)) return [input?.file_path, bare(input?.file_path)].every(isOwn) ? undefined : outsideQuestion('Grok', [cwd !== project && `In ${cwd}:`, input?.file_path], input)
   // A command that Hwyl cannot read gets no "always".
   if (!SAFE.has(tool)) return { ...toolQuestion(tool, input), ...(SHELLS.has(tool) && { tool: undefined }) }

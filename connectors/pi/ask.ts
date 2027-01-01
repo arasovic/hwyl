@@ -1,6 +1,7 @@
 // Loaded only by run.mjs (pi -e). Pi has no permission system, so this is where Hwyl asks the user.
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 
+import { changeQuestion } from '../../lib/changed.mjs'
 import { isFree } from '../../lib/inside.mjs'
 import { isReading, ONLY_READ } from '../../lib/reading.mjs'
 import { detailOf, isRisky, outsideQuestion } from '../../lib/risky.mjs'
@@ -12,9 +13,10 @@ const SAFE = new Set([...READS, 'edit', 'write', 'codemode'])
 function question(tool: string, input: Record<string, unknown>, project: string) {
   const isShell = tool === 'bash' || tool === 'powershell'
   const command = isShell ? input.command : undefined
-  if (typeof command === 'string') return isRisky(command) ? { command, title: 'Run a risky command', detail: command } : undefined
+  const isOwn = (file: unknown) => isFree(file, project)
+  if (typeof command === 'string') return isRisky(command) ? { command, title: 'Run a risky command', detail: command } : changeQuestion('Pi', command, project, isOwn)
   // An older Pi leaves out an "@" at the start of a path.
-  if ((tool === 'edit' || tool === 'write') && ![input.path, String(input.path).replace(/^@/, '')].every(file => isFree(file, project))) return outsideQuestion('Pi', [input.path], input)
+  if ((tool === 'edit' || tool === 'write') && ![input.path, String(input.path).replace(/^@/, '')].every(isOwn)) return outsideQuestion('Pi', [input.path], input)
   // A command that Hwyl cannot read gets no "always".
   if (!SAFE.has(tool)) return { tool: isShell ? undefined : tool, title: `Use the tool ${tool}`, detail: detailOf(JSON.stringify(input)) }
 }

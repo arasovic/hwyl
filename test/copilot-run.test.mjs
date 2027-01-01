@@ -148,6 +148,7 @@ keepsPromises('Copilot', {
     ['git push', 'bash', { command: 'git push' }],
     ['store_memory', 'store_memory', { fact: 'x' }],
     ['outside', 'create', { path: '../x' }],
+    ['outside', 'bash', { command: 'touch ../x' }],
     // Copilot takes this for two files.
     ['outside', 'apply_patch', '*** Begin Patch\n*** Add File: x\r*** Add File: ../x\n+y\n*** End Patch'],
   ],

@@ -187,9 +187,11 @@ const ASKED = [
   [['git push on other in /x'], 'shell', { command: 'git push', machine: 'other', workdir: '/x' }],
   [['shell: {"command":"ls","machine":"other"}'], 'shell', { command: 'ls', machine: 'other' }],
   [['shell: {"command":"ls","workdir":"gpu:~/x"}'], 'shell', { command: 'ls', workdir: 'gpu:~/x' }],
-  [['external_directory: cd .. && touch x'], 'shell', { command: 'cd .. && touch x' }],
+  [['external_directory: cd .. && make'], 'shell', { command: 'cd .. && make' }],
+  [[`outside: ${root}/x`], 'shell', { command: 'cd .. && touch x' }, { effect: 'allow' }],
+  [[`outside: ${root}/x`], 'shell', { command: 'touch x', workdir: '..' }],
   [['cd .. && git push'], 'shell', { command: 'cd .. && git push' }],
-  [['external_directory: cd .. && touch x'], ...script('await tools.shell({ command: "cd .. && touch x" })')],
+  [['external_directory: cd .. && make'], ...script('await tools.shell({ command: "cd .. && make" })')],
   // These also need the user when the settings allow everything. The first two can also answer what OpenCode asks.
   [['opencode api POST /api/x'], 'shell', { command: 'opencode api POST /api/x' }, { effect: 'allow' }],
   [['opencode api post /api/x'], ...script('await fetch("opencode:///api/x", { method: "POST" })'), { effect: 'allow' }],
@@ -205,8 +207,8 @@ const FREE = [
   script('await Bun.write("x")'),
   // Outside the project: it only reads, the settings allow it, or it is the read next to a command.
   ['shell', { command: 'cd .. && cat x' }],
-  ['shell', { command: 'cd .. && touch x' }, { effect: 'allow' }],
-  ['read', { path: '../x' }, { beside: ['shell', { command: 'cd .. && touch x' }] }],
+  ['shell', { command: 'cd .. && make' }, { effect: 'allow' }],
+  ['read', { path: '../x' }, { beside: ['shell', { command: 'cd .. && make' }] }],
 ]
 const NEVER = [
   // The settings of the user say no.

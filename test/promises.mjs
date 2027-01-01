@@ -27,7 +27,9 @@ export function keepsPromises(name, { open, asked, unread, free, reads, writes }
         assert.deepEqual(await agent.send(use(...call)), result, `${answer} to ${use(...call)}`)
         const seen = questions.splice(0)
         assert.deepEqual(seen.map(({ command, tool }) => command ?? tool), [about], use(...call))
-        assert.ok(seen[0].title && (seen[0].detail === about || seen[0].detail.includes(JSON.stringify(call[1]))), JSON.stringify(seen[0]))
+        const [, input] = call
+        const shown = typeof input === 'string' ? input : (about === 'outside' && input.command) || JSON.stringify(input)
+        assert.ok(seen[0].title && (seen[0].detail === about || seen[0].detail.includes(shown)), JSON.stringify(seen[0]))
       }
       for (const call of free) assert.deepEqual([await agent.send(use(...call)), ...questions], [{ status: 'answer', text: 'ran' }], use(...call))
       await agent.close()

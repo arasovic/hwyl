@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, wri
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
+import { changeQuestion } from '../../lib/changed.mjs'
 import { isFree, isInside, patched } from '../../lib/inside.mjs'
 import { isReading, ONLY_READ } from '../../lib/reading.mjs'
 import { detailOf, isRisky, outsideQuestion } from '../../lib/risky.mjs'
@@ -63,16 +64,15 @@ function copyOf(session) {
 }
 
 // What the hook says before a tool runs. Nothing leaves it to Copilot, so that what the user denies stays denied.
-function judge({ toolName, toolArgs }, isAside, isOwn) {
+function judge({ toolName, toolArgs }, isAside, outsideOf) {
   const isShell = SHELLS.has(toolName)
   const command = isShell && typeof toolArgs?.command === 'string' ? toolArgs.command : undefined
   if (isAside) {
     const reads = isShell ? isReading(command) && toolArgs.mode !== 'async' && !toolArgs.detach : READS.has(toolName)
     return reads ? undefined : { permissionDecision: 'deny', permissionDecisionReason: ONLY_READ }
   }
-  const isAway = EDITS.has(toolName) && !isOwn(filesOf(toolName, toolArgs))
   // "ask" holds also where the user's settings or hooks would let the tool run.
-  if (isShell ? command === undefined || isRisky(command) : isAway || !SAFE.has(toolName)) return { permissionDecision: 'ask' }
+  if ((isShell ? command === undefined || isRisky(command) : !SAFE.has(toolName)) || outsideOf(toolName, toolArgs)) return { permissionDecision: 'ask' }
 }
 
 const firstLine = text => String(text ?? '').trim().split('\n')[0]
@@ -89,7 +89,12 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
   const sessionId = session ?? randomUUID()
   const name = title?.replace(/[\p{Cc}"]/gu, ' ').slice(0, 100).trim()
   // The plan of a session is in Copilot's own folder for it.
-  const isOwn = files => files.length > 0 && files.every(file => isFree(file, cwd) || isInside(file, join(home(), 'session-state', sessionId), cwd))
+  const isOwn = file => isFree(file, cwd) || isInside(file, join(home(), 'session-state', sessionId), cwd)
+  function outsideOf(tool, args) {
+    if (SHELLS.has(tool)) return changeQuestion('Copilot', String(args?.command ?? ''), cwd, isOwn)
+    const files = EDITS.has(tool) ? filesOf(tool, args) : undefined
+    if (files && !(files.length && files.every(isOwn))) return outsideQuestion('Copilot', files, args)
+  }
   // The tool calls that our hook sent to the user.
   const questions = new Set()
   let hooked = false
@@ -131,7 +136,7 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     if (method !== 'hooks.invoke') return
     hooked = true
     if (params.hookType !== 'preToolUse') return {}
-    const output = judge(params.input, isAside, isOwn)
+    const output = judge(params.input, isAside, outsideOf)
     if (output?.permissionDecision === 'ask') questions.add(params.input.toolCallId)
     return output ? { output } : {}
   }
@@ -154,8 +159,7 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     // A rule wants a person each time, and so does a command or a name that Hwyl cannot read. Without a tool the page offers no
     // "always".
     const question = isRiskyCommand ? { command, title, detail: command }
-      : EDITS.has(toolName) && questions.has(toolCallId) && !isRule ? outsideQuestion('Copilot', filesOf(toolName, toolArgs), toolArgs)
-      : { tool: isRule || (isShell && !isText) || (['mcp', 'custom-tool', 'hook'].includes(kind) && !toolName) ? undefined : isEscape ? 'sandbox' : tool, title, detail: detailOf(isText ? command : JSON.stringify(toolArgs ?? args ?? rest)) }
+      : (questions.has(toolCallId) && !isRule && !isEscape && outsideOf(toolName, toolArgs)) || { tool: isRule || (isShell && !isText) || (['mcp', 'custom-tool', 'hook'].includes(kind) && !toolName) ? undefined : isEscape ? 'sandbox' : tool, title, detail: detailOf(isText ? command : JSON.stringify(toolArgs ?? args ?? rest)) }
     return (await ask(question)) === true
   }
 
