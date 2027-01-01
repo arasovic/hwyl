@@ -75,6 +75,8 @@ h1 path:last-child { fill: var(--codex) }
 #bell[aria-pressed=true] .off { display: none }
 #bell-note { color: var(--dim); font-size: 13px; line-height: 1.45; padding: 0 10px }
 #menu footer { display: flex; justify-content: space-between }
+#update { display: flex; justify-content: space-between; font-size: 14px; padding: 0 10px }
+#update u { color: var(--dim) }
 #menu footer button { color: var(--dim); font-size: 14px; padding: 4px 10px }
 #menu footer button:hover, #archive:hover, #open-aside:hover, #leave-aside:hover, #invite:hover, .more:hover { color: var(--text) }
 
@@ -117,7 +119,7 @@ body:has(#side[hidden]) #head { border-color: transparent }
 .text ol { list-style: decimal }
 .text ul { list-style: disc }
 .text li::marker { color: var(--dim); font-weight: 400 }
-.text a { color: var(--codex); text-underline-offset: 3px; text-decoration-thickness: 1px }
+.text a, #update-news { color: var(--codex); text-underline-offset: 3px; text-decoration-thickness: 1px }
 .text blockquote { padding-left: 14px; border-left: 1px solid var(--edge); color: var(--dim) }
 .text hr { border: 0; border-top: 1px solid var(--line); margin: 1.1em 0 }
 .table { overflow: auto }
@@ -130,7 +132,7 @@ th { font-weight: 600 }
 .between .mark { width: 13px; height: 13px }
 .between > button span { margin-left: 2px }
 u { text-underline-offset: 3px; text-decoration-color: var(--edge); text-decoration-thickness: 1px }
-.between > button:hover u, .setting:hover u { color: var(--text); text-decoration-color: currentColor }
+.between > button:hover u, .setting:hover u, #update:hover u { color: var(--text); text-decoration-color: currentColor }
 .between > ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 14px 0 0 32px; padding: 16px 18px; background: var(--side); border-radius: 10px; font-size: 14px }
 .between .message { gap: 0 11px }
 .between .message > .mark { width: 14px; height: 14px; margin-top: 4px }
@@ -269,7 +271,7 @@ body.aside.drawer-menu { grid-template-columns: minmax(0, 1fr) minmax(340px, 42%
 #aside-model { padding: 2px 4px; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; text-decoration-thickness: 1px }
 #aside-model:hover { color: var(--text) }
 
-.composer > button, #path-form button, #save-wishes { background: var(--main); color: var(--bg); font-size: 14px; font-weight: 600; border-radius: 8px; padding: 6px 16px }
+.composer > button, #path-form button, #save-wishes, #copy-update { background: var(--main); color: var(--bg); font-size: 14px; font-weight: 600; border-radius: 8px; padding: 6px 16px }
 
 dialog { width: min(540px, calc(100vw - 32px)); max-height: 80dvh; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--text); padding: 20px }
 dialog::backdrop { background: light-dark(#13201c66, #000a) }
@@ -296,7 +298,9 @@ dialog input { width: 100%; padding: 8px 12px; border: 1px solid var(--line); bo
 #save-wishes { align-self: flex-end }
 #save-wishes:disabled { background: var(--code); color: var(--dim); cursor: default }
 
-#trust-path { white-space: pre-wrap; overflow-wrap: anywhere }
+#update-dialog footer { display: flex; justify-content: space-between; align-items: center; font-size: 14px }
+
+#trust-path, #update-command { white-space: pre-wrap; overflow-wrap: anywhere }
 #trust-dialog form { display: flex; justify-content: flex-end; gap: 8px }
 #trust-dialog button { border: 1px solid var(--edge); border-radius: 8px; padding: 6px 16px; font-size: 14px; font-weight: 600 }
 #trust-dialog [value=yes] { background: var(--main); border-color: var(--main); color: var(--bg) }
