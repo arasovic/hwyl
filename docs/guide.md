@@ -104,7 +104,7 @@ Codex agents also ask before a command that only opens a shell, such as `bash`, 
 
 Before the first agent or side chat starts in a folder, Hwyl asks whether you trust that folder. Nothing starts there before your yes. The settings of a project can name programs, such as hooks and MCP servers, and those start with the agent, so say yes only when you know who made the project. In their own windows, Claude Code and Codex ask the same. They do not when Hwyl starts them, and Codex then notes the folder as trusted.
 
-Each folder counts for itself, also a worktree of a project that you trust. Hwyl keeps the list in `~/.hwyl/trusted.json`. A folder with a chat from Hwyl 0.1.1 or older is in it from the start. When you take a folder out, its chats go on, and Hwyl asks before another agent starts there.
+Each folder counts for itself, also a worktree of a project that you trust. Your yes stays when the files in it change, for example when you check out a pull request, so read such a change first or open it in a folder of its own. Hwyl keeps the list in `~/.hwyl/trusted.json`. A folder with a chat from Hwyl 0.1.1 or older is in it from the start. When you take a folder out, its chats go on, and Hwyl asks before another agent starts there.
 
 Antigravity, Grok Build and OpenCode agents also ask before they change a file outside the project, or one in `.git`, which can make git run a program. For the same reason they ask about the settings in the project that they read: Antigravity about `.agents`, OpenCode about `.opencode` and `opencode.json`, and Grok Build about `.grok`, `.claude`, `.cursor` and `.mcp.json`. A file or folder that one of these only links to counts too.
 
