@@ -105,6 +105,8 @@ async function turn(id, text) {
 async function handle(method, [what, id, part, item], query, body) {
   if (what === 'plugin') return (await hooksIn(query.get('location[directory]')), [{ id: 'hwyl-gate', state: { status: PLUGIN } }])
   if (what === 'model') return {}
+  // To end a command takes a moment.
+  if (what === 'shell' && method === 'DELETE') await new Promise(resolve => setTimeout(resolve, 400))
   if (what === 'shell') return method === 'DELETE' ? shells.delete(id) : [...shells].map(id => ({ id, status: 'running' }))
   if (id === 'active') return Object.fromEntries([...active].map(id => [id, {}]))
   if (!id && method === 'GET') return NO_LIST ? load('no list') : fs.readdirSync(SESSIONS).map(load)

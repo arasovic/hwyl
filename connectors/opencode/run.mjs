@@ -446,7 +446,7 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
     if (!turn || turn.stopped) return
     turn.stopped = true
     isHalted = true
-    if (!server.gone()) halt().catch(() => {})
+    if (!server.gone()) turn.halt = halt().catch(() => {})
   }
 
   return {
@@ -464,6 +464,8 @@ export async function run({ cwd, session, isAside, title, model, effort, instruc
         await Promise.race([server.exited, sleep(EXIT_MS, undefined, { ref: false })])
         return { status: 'error', text: server.gone() ?? error.message }
       } finally {
+        // What is left of a Stop would hit the next message.
+        await current.halt
         turn = undefined
         onActivity?.(undefined)
         // Between turns the session is one like any other, unless a command still runs that will wake it.

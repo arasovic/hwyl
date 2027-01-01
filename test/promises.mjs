@@ -13,7 +13,7 @@ import { test } from 'node:test'
 
 export const use = (tool, input) => 'use ' + JSON.stringify([tool, input])
 // How a stand-in dies. A command that it started goes on for a while and holds its pipes.
-export const DIES = "process.getBuiltinModule('node:child_process').spawn('sleep', ['4'], { stdio: 'inherit' }), new Promise(() => process.stderr.write('boom', () => process.exit(1)))"
+export const DIES = "process.getBuiltinModule('node:child_process').spawn('sleep', ['10'], { stdio: 'inherit' }), new Promise(() => process.stderr.write('boom', () => process.exit(1)))"
 
 export function keepsPromises(name, { open, asked, unread, free, reads, writes }) {
   test(`${name}: what is risky runs only after a yes of the user, and nothing else is asked about`, async () => {
@@ -64,7 +64,7 @@ export function keepsPromises(name, { open, asked, unread, free, reads, writes }
     assert.equal(status, 'error')
     assert.match(text, /boom/)
     await agent.exited
-    assert.ok(Date.now() - began < 3500, 'Hwyl waits for a command that the agent left running')
+    assert.ok(Date.now() - began < 9000, 'Hwyl waits for a command that the agent left running')
     assert.equal((await agent.send('hello')).status, 'error')
   })
 }
